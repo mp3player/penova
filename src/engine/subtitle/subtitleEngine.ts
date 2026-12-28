@@ -1,7 +1,7 @@
 import { getCardSummary } from '../../model/builders';
 import { SubtitleCue } from '../../model/project';
-import { findNodeById, ThemeId } from '../../model/scene';
-import { presentationRegistry } from '../../plugins/registry';
+import { findNodeById, isCustomSceneNode, resolveCustomNodeKind, ThemeId } from '../../model/scene';
+import { presentationRegistry, sceneNodeRegistry } from '../../plugins/registry';
 import { wrapText } from '../layout/textMeasure';
 import { CompiledProjectTimeline } from '../timeline/projectTimeline';
 
@@ -28,29 +28,25 @@ export function generateAutoSubtitles(
       const startMs = Math.round(seg.startMs + step.startMs);
       const endMs = Math.round(seg.startMs + step.endMs);
 
-      let rawText = step.step.title || `第 ${stepIdx + 1} 步`;
-      let hasCustomSay = false;
-      for (const nid of step.step.nodeIds) {
-        const node = findNodeById(seg.scene.nodes, nid);
-        if (!node || node.type === 'connector') continue;
-        const customSay =
-          typeof node.meta?.say === 'string' ? node.meta.say.trim() : '';
-        if (customSay) {
-          rawText = customSay;
-          hasCustomSay = true;
-        } else if (node.type === 'text') {
-          rawText = node.text.replace(/\s+/g, ' ').trim();
+      const nodes = step.step.nodeIds.map(id => findNodeById(seg.scene.nodes, id));
+      const narration = nodes.map(n => typeof n?.meta?.say === 'string' ? n.meta.say.trim() : '').find(Boolean);
+      const subject = nodes.find(n => n && n.type !== 'connector' &&
+        !(n.type === 'shape' && n.shape === 'divider') &&
+        !(isCustomSceneNode(n) && sceneNodeRegistry.get(resolveCustomNodeKind(n))?.isOverlay));
+      if (!subject && !narration && nodes.some(Boolean)) return;
+
+      let rawText = narration || step.step.title || `第 ${stepIdx + 1} 步`;
+      if (!narration && subject) {
+        if (subject.type === 'text') {
+          rawText = subject.text;
         } else {
-          const summary = getCardSummary(node);
-          rawText = summary.subtitle
-            ? `${summary.label}：${summary.subtitle}`
-            : summary.label;
+          const summary = getCardSummary(subject);
+          rawText = summary.subtitle ? `${summary.label}：${summary.subtitle}` : summary.label;
         }
-        break;
       }
 
       const compact = rawText.replace(/\s+/g, ' ').trim();
-      const maxLen = hasCustomSay ? 120 : 44;
+      const maxLen = narration ? 120 : 44;
       const text =
         compact.length > maxLen ? `${compact.slice(0, maxLen - 3)}...` : compact;
 
@@ -144,7 +140,8 @@ export function drawSubtitleOverlay(
   width: number,
   height: number,
   text: string,
-  theme?: ThemeId
+  theme?: ThemeId,
+  portraitCaptionY = 0.89
 ): void {
   const trimmed = text.trim();
   if (!trimmed) return;
@@ -176,7 +173,7 @@ export function drawSubtitleOverlay(
   const padY = Math.max(7, Math.round(fontSize * 0.42));
   const boxW = Math.min(width - 24, Math.ceil(widest + padX * 2));
   const boxH = lines.length * lineHeight + padY * 2;
-  const centerY = Math.min(height - boxH / 2 - 14, height * 0.89);
+  const centerY = Math.min(height - boxH / 2 - 14, height * (height > width ? portraitCaptionY : 0.89));
   const x = (width - boxW) / 2;
   const y = centerY - boxH / 2;
 

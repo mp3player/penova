@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CameraMode,
   HandStyle,
@@ -10,7 +10,7 @@ import {
   exportProjectVideo,
   triggerBlobDownload,
 } from './engine/export/videoExporter';
-import { getPresetProjects } from './model/presets';
+import { studioPresets } from './studio/storyTemplates';
 import { usePlaybackAudio } from './hooks/usePlaybackAudio';
 import { useProjectWorkspace } from './hooks/useProjectWorkspace';
 import { TopBar } from './components/TopBar';
@@ -23,6 +23,8 @@ import { useI18n } from './i18n';
 export const App: React.FC = () => {
   const { locale, t } = useI18n();
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [presentation, setPresentation] = useState<{ time: number; loop: boolean } | null>(null);
+  const presenting = presentation !== null;
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(true);
   const [tMs, setTMs] = useState(0);
@@ -42,6 +44,7 @@ export const App: React.FC = () => {
   }, []);
 
   const workspace = useProjectWorkspace({
+    presenting,
     tMs,
     setTMs,
     tMsRef,
@@ -60,6 +63,7 @@ export const App: React.FC = () => {
 
   const handleSelectNode = useCallback(
     (nodeId: string | null, opts?: { reveal?: boolean }) => {
+      setIsPlaying(false);
       setSelectedNodeId(nodeId);
       if (nodeId && opts?.reveal) {
         workspace.revealNodeOnTimeline(nodeId);
@@ -69,11 +73,12 @@ export const App: React.FC = () => {
   );
 
   const playback = usePlaybackAudio({
+    presenting,
     compiledProject: workspace.compiledProject,
     evalState: workspace.evalState,
     activeTheme: workspace.activeScene.theme,
     activeSceneRange,
-    selectedNodeId,
+    selectedNodeId: presenting ? null : selectedNodeId,
     isPlaying,
     setIsPlaying,
     tMs,
@@ -92,8 +97,38 @@ export const App: React.FC = () => {
     showToast,
   });
 
+  const togglePresentation = useCallback(() => {
+    if (presentation) {
+      playback.setLoopCurrentScene(presentation.loop);
+      playback.handleSeek(presentation.time);
+      setPresentation(null);
+    } else {
+      setPresentation({ time: tMsRef.current, loop: playback.loopCurrentScene });
+      playback.setLoopCurrentScene(false);
+      tMsRef.current = 0;
+      setTMs(0);
+      setIsPlaying(true);
+    }
+  }, [presentation, playback.handleSeek, playback.loopCurrentScene, playback.setLoopCurrentScene]);
+
+  useEffect(() => {
+    if (!presenting) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        togglePresentation();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [presenting, togglePresentation]);
+
   const handleStartExport = async (overrideExporterId?: string) => {
     if (exporting) return;
+    if (workspace.fontsPending) {
+      showToast(t('toast.loadingFonts'));
+      return;
+    }
     setIsPlaying(false);
     setExporting(true);
     setExportProgress(0);
@@ -133,12 +168,12 @@ export const App: React.FC = () => {
     exportAbortRef.current?.abort();
   };
 
-  const matchingPreset = getPresetProjects(locale).find(
+  const matchingPreset = studioPresets(locale, workspace.project.aspectRatio).find(
     (p) => p.id === workspace.project.id
   );
 
   return (
-    <div className="studio-shell">
+    <div className="studio-shell" data-presenting={presenting} data-sidebar={sidebarOpen}>
       <TopBar
         project={workspace.project}
         scene={workspace.activeScene}
@@ -163,32 +198,32 @@ export const App: React.FC = () => {
       />
 
       <div className="studio-body">
-        {sidebarOpen && (
-          <SidebarEditor
-            project={workspace.project}
-            compiledProject={workspace.compiledProject}
-            scene={workspace.activeScene}
-            selectedNodeId={selectedNodeId}
-            audioTrack={playback.audioTrack}
-            onSelectNode={handleSelectNode}
-            onUpdateScene={workspace.updateActiveScene}
-            onUpdateSubtitles={workspace.handleUpdateSubtitles}
-            onToggleShowSubtitles={workspace.handleToggleShowSubtitles}
-            onSeekToMs={playback.handleSeek}
-            onImportAudioFile={playback.handleImportAudioFile}
-            onUpdateAudioTrack={(updater) =>
-              playback.setAudioTrack((prev) => (prev ? updater(prev) : prev))
-            }
-            onRemoveAudioTrack={() => playback.setAudioTrack(null)}
-            onExportSrt={workspace.handleExportSrt}
-            onApplyProjectScript={workspace.handleApplyProjectScript}
-            onImportProjectFile={workspace.handleImportProjectJson}
-            onExportProjectScript={workspace.handleExportProjectScript}
-            onNotify={showToast}
-          />
-        )}
+        <SidebarEditor
+          onPause={() => setIsPlaying(false)}
+          project={workspace.project}
+          compiledProject={workspace.compiledProject}
+          scene={workspace.activeScene}
+          selectedNodeId={selectedNodeId}
+          audioTrack={playback.audioTrack}
+          onSelectNode={handleSelectNode}
+          onUpdateScene={workspace.updateActiveScene}
+          onUpdateSubtitles={workspace.handleUpdateSubtitles}
+          onToggleShowSubtitles={workspace.handleToggleShowSubtitles}
+          onSeekToMs={playback.handleSeek}
+          onImportAudioFile={playback.handleImportAudioFile}
+          onUpdateAudioTrack={(updater) =>
+            playback.setAudioTrack((prev) => (prev ? updater(prev) : prev))
+          }
+          onRemoveAudioTrack={() => playback.setAudioTrack(null)}
+          onExportSrt={workspace.handleExportSrt}
+          onApplyProjectScript={workspace.handleApplyProjectScript}
+          onImportProjectFile={workspace.handleImportProjectJson}
+          onExportProjectScript={workspace.handleExportProjectScript}
+          onNotify={showToast}
+        />
 
         <CanvasStage
+          presenting={presenting}
           scene={workspace.activeScene}
           compiledProject={workspace.compiledProject}
           tMs={tMs}
@@ -240,6 +275,9 @@ export const App: React.FC = () => {
       />
 
       <TimelineBar
+        presenting={presenting}
+        onPresent={togglePresentation}
+        exporting={exporting}
         compiledProject={workspace.compiledProject}
         tMs={tMs}
         isPlaying={isPlaying}
@@ -259,6 +297,9 @@ export const App: React.FC = () => {
             bottom: 126,
             right: 20,
             zIndex: 50,
+            pointerEvents: 'none',
+            maxWidth: 'min(420px, 80vw)',
+            overflowWrap: 'anywhere',
             padding: '9px 14px',
             borderRadius: 9,
             background: '#1e2631',

@@ -20,6 +20,7 @@ export interface LessonProject {
   scenes: LessonScene[];
   subtitles?: SubtitleCue[];
   showSubtitles?: boolean;
+  subtitleMode?: 'auto' | 'custom' | 'off';
 }
 
 export function cloneSceneWithDetails(scene: LessonScene): LessonScene {

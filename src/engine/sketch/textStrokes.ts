@@ -11,6 +11,7 @@ import {
   hasOffscreenCanvasSupport,
   onOffscreenCanvasFactoryChange,
 } from '../../sdk/offscreenCanvas';
+import { getBuiltinStrokeCount } from '../../plugins/glyphs/strokeOrderProvider';
 import { hash2D, hashString } from '../../sdk/random';
 import {
   estimateCharAdvanceWidth,
@@ -73,6 +74,16 @@ function isWide(ch: string): boolean {
   );
 }
 
+function fallbackStrokeCount(char: string): number {
+  return isWide(char) || (hash2D(4, 0, hashString(char || '?')) & 1) === 1 ? 4 : 3;
+}
+
+// Use the same pacing as a plain script compile, independent of fonts, ink pixels
+// and optional glyph providers. Actual segments still drive the pen trajectory.
+export function getGlyphTimingStrokeCount(char: string): number {
+  return getBuiltinStrokeCount(char) ?? fallbackStrokeCount(char);
+}
+
 function cacheGlyphData(key: string, data: GlyphStrokeData): void {
   if (glyphCache.size >= MAX_GLYPH_CACHE) {
     const oldest = glyphCache.keys().next().value;
@@ -122,7 +133,7 @@ function buildFallbackSegments(
     ],
   ];
 
-  if (isWide(char) || (hash2D(4, 0, charSeed) & 1) === 1) {
+  if (fallbackStrokeCount(char) === 4) {
     strokes.push([
       { x: cx - rx * (0.58 + jitter(4, 1)), y: cy + ry * (0.74 + jitter(4, 2, 0.14)) },
       { x: cx + rx * (0.74 + jitter(4, 3)), y: cy + ry * (0.68 + jitter(4, 4, 0.14)) },

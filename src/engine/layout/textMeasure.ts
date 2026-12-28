@@ -111,6 +111,13 @@ export function defaultMeasureText(text: string, font: string): number {
     return ctx.measureText(text).width;
   }
 
+  return measureLayoutText(text, font);
+}
+
+// Line breaks, frame sizes and connector lengths all feed the timeline. Use
+// portable advances for scene geometry even when a native canvas is available.
+// Painting and subtitle overlays can still use the actual font metrics.
+export function measureLayoutText(text: string, font: string): number {
   const fontSize = parseFontSize(font);
   const boldBoost =
     font.trim().startsWith('700') || font.includes('bold') ? 1.05 : 1.0;
@@ -120,6 +127,24 @@ export function defaultMeasureText(text: string, font: string): number {
     total += estimateCharAdvanceWidth(ch, fontSize, boldBoost, mono);
   }
   return total;
+}
+
+// Glyphs are painted individually, so measure their advances without kerning.
+// Fit the whole block uniformly without changing its line breaks or timing.
+export function fitTextFontSize(
+  lines: readonly string[], font: string, fontSize: number, width: number, indentPx: number
+): number {
+  const ctx = getBrowserMeasureCtx();
+  if (!ctx) return fontSize;
+  ctx.font = font;
+  let scale = 1;
+  for (const [index, line] of lines.entries()) {
+    const available = width - (index === 0 ? indentPx : 0);
+    let advance = 0;
+    for (const ch of line) advance += ctx.measureText(ch).width;
+    if (advance > available && available > 0) scale = Math.min(scale, available / advance);
+  }
+  return scale < 1 ? Math.max(1, Math.floor(fontSize * scale * 10) / 10) : fontSize;
 }
 
 function tokenizeForWrap(paragraph: string): string[] {
@@ -207,7 +232,7 @@ export function wrapText(
 
 export function measureSceneNode(
   node: SceneNode,
-  measureFn: MeasureTextFn = defaultMeasureText,
+  measureFn: MeasureTextFn = measureLayoutText,
   fallbackMaxTextWidth?: number,
   fontFamily: string = BOARD_FONT_FAMILY
 ): MeasuredSceneNode {

@@ -12,16 +12,15 @@ import {
 } from '../../engine/parser/projectScript';
 import { LessonProject } from '../../model/project';
 import { LessonScene } from '../../model/scene';
-import {
-  sceneNodeRegistry,
-  SceneTextCodec,
-  useRegistryList,
-} from '../../plugins';
+import { SceneTextCodec } from '../../plugins';
+import type { CreateAction } from '../../studio/actions';
+import { CreateNodeMenu } from './CreateNodeMenu';
 import { useI18n } from '../../i18n';
 
 interface ScriptCodecPaneProps {
   project: LessonProject;
   scene: LessonScene;
+  actions: CreateAction[];
   codec?: SceneTextCodec;
   scriptText: string;
   warnings: string[];
@@ -36,7 +35,8 @@ interface ScriptCodecPaneProps {
 
 export const ScriptCodecPane: React.FC<ScriptCodecPaneProps> = ({
   project,
-  scene: _scene,
+  scene,
+  actions,
   codec,
   scriptText,
   warnings,
@@ -48,8 +48,7 @@ export const ScriptCodecPane: React.FC<ScriptCodecPaneProps> = ({
   onExportProjectScript,
   onNotify,
 }) => {
-  const { t, pluginName, codecMeta } = useI18n();
-  const sceneNodePlugins = useRegistryList(sceneNodeRegistry);
+  const { t, codecMeta } = useI18n();
   const [mode, setMode] = useState<'scene' | 'project'>(
     codec ? 'scene' : 'project'
   );
@@ -91,6 +90,23 @@ export const ScriptCodecPane: React.FC<ScriptCodecPaneProps> = ({
   }, [project, isProjectDirty]);
 
   const effectiveMode = codec ? mode : 'project';
+  // React resets textarea selection on external value changes. Keep each editor's
+  // position when switching modes or editing the same scene from the outline.
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+  const positions = useRef(new Map<string, { start: number; end: number; top: number }>());
+  const editorKey = effectiveMode === 'scene' ? project.id + ':' + scene.id : project.id;
+  const rememberPosition = (el: HTMLTextAreaElement) => {
+    positions.current.set(editorKey, { start: el.selectionStart, end: el.selectionEnd, top: el.scrollTop });
+  };
+  const editorValue = effectiveMode === 'scene' ? scriptText : projectDraft;
+  React.useLayoutEffect(() => {
+    const el = editorRef.current;
+    if (!el || el === document.activeElement) return;
+    const pos = positions.current.get(editorKey);
+    el.setSelectionRange(pos?.start ?? 0, pos?.end ?? 0);
+    el.scrollTop = pos?.top ?? 0;
+  }, [editorKey, editorValue]);
+
   const meta = codec ? codecMeta(codec) : null;
   const activeWarnings =
     effectiveMode === 'scene' ? warnings : projectWarnings;
@@ -103,13 +119,6 @@ export const ScriptCodecPane: React.FC<ScriptCodecPaneProps> = ({
       warningLines.add(num);
     }
   }
-
-  const appendSceneSnippet = (snippet: string) => {
-    const next = scriptText.trimEnd()
-      ? `${scriptText.trimEnd()}\n${snippet}`
-      : snippet;
-    onChange(next);
-  };
 
   const handleCopySpec = async () => {
     const spec = generateScriptSpec();
@@ -138,7 +147,7 @@ export const ScriptCodecPane: React.FC<ScriptCodecPaneProps> = ({
         flex: 1,
         display: 'flex',
         flexDirection: 'column',
-        padding: 12,
+        padding: 10,
         gap: 9,
         minHeight: 0,
       }}
@@ -207,56 +216,10 @@ export const ScriptCodecPane: React.FC<ScriptCodecPaneProps> = ({
             ))}
           </div>
 
-          {codec?.id === 'graph-dsl' && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: 4,
-              }}
-            >
-              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                {t('script.snippetsLabel')}
-              </span>
-              <button
-                type="button"
-                className="studio-btn"
-                style={{ height: 22, padding: '0 6px', fontSize: 10.5 }}
-                onClick={() =>
-                  appendSceneSnippet(
-                    '[concept] Concept | Details {color: cyan, shape: rounded, icon: spark}'
-                  )
-                }
-              >
-                +{t('script.snippetCard')}
-              </button>
-              {sceneNodePlugins.map((plugin) => {
-                const snippet =
-                  plugin.snippet ??
-                  `[node:${plugin.id}] ${plugin.defaultName ?? plugin.name} {color: ${plugin.defaultColor ?? 'cyan'}}`;
-                const chipLabel = pluginName(plugin.id, plugin.name);
-                return (
-                  <button
-                    key={plugin.id}
-                    type="button"
-                    className="studio-btn"
-                    style={{ height: 22, padding: '0 6px', fontSize: 10.5 }}
-                    onClick={() => appendSceneSnippet(snippet)}
-                  >
-                    +{chipLabel}
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                className="studio-btn"
-                style={{ height: 22, padding: '0 6px', fontSize: 10.5 }}
-                onClick={() => appendSceneSnippet('A -> B : Flow {color: yellow}')}
-              >
-                +{t('script.snippetArrow')}
-              </button>
-            </div>
+          {codec?.appendNode && (
+            <CreateNodeMenu insert actions={actions} onCreate={node =>
+              onChange(codec.appendNode!(scriptText, scene, node))
+            } />
           )}
 
           <div className="studio-code-editor">
@@ -289,10 +252,14 @@ export const ScriptCodecPane: React.FC<ScriptCodecPaneProps> = ({
               ))}
             </div>
             <textarea
+              ref={editorRef}
               className="studio-textarea"
               value={scriptText}
               onFocus={onFocus}
-              onBlur={onBlur}
+              onBlur={e => {
+                rememberPosition(e.currentTarget);
+                onBlur();
+              }}
               onChange={(e) => onChange(e.target.value)}
               onScroll={(e) => {
                 if (sceneGutterRef.current) {
@@ -439,8 +406,10 @@ export const ScriptCodecPane: React.FC<ScriptCodecPaneProps> = ({
               ))}
             </div>
             <textarea
+              ref={editorRef}
               className="studio-textarea"
               value={projectDraft}
+              onBlur={e => rememberPosition(e.currentTarget)}
               onChange={(e) => {
                 setProjectDraft(e.target.value);
                 setIsProjectDirty(true);

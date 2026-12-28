@@ -586,6 +586,15 @@ const STROKE_ORDER_DICT: Record<string, NormStroke[]> = {
   ],
 };
 
+// Capture the built-in counts before runtime dictionaries can override rendering.
+const timingCounts = new Map(
+  Object.entries(STROKE_ORDER_DICT).map(([char, strokes]) => [char, strokes.length] as const)
+);
+
+export function getBuiltinStrokeCount(char: string): number | undefined {
+  return timingCounts.get(char);
+}
+
 export function registerStrokeOrderGlyphs(
   entries: Record<string, NormStroke[]>
 ): void {

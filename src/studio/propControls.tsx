@@ -77,7 +77,7 @@ export function resolvePropControl(
 }
 
 const renderStringControl: PropControlRenderer = (ctx) => {
-  const strVal = ctx.value !== undefined ? String(ctx.value) : '';
+  const strVal = String(ctx.resolvedValue ?? '');
   const compact = Boolean(ctx.hint?.compact);
 
   if (compact) {
@@ -115,6 +115,7 @@ const renderStringControl: PropControlRenderer = (ctx) => {
       <input
         className="studio-input"
         value={strVal}
+        aria-label={ctx.label}
         onChange={(e) => ctx.onChange(e.target.value)}
         placeholder={ctx.placeholder ?? ctx.label}
         style={{ flex: 1, minWidth: 0 }}
@@ -126,7 +127,7 @@ const renderStringControl: PropControlRenderer = (ctx) => {
 
 const NumberControl: React.FC<{ ctx: PropControlContext }> = ({ ctx }) => {
   const valueStr =
-    ctx.value !== undefined && ctx.value !== '' ? String(ctx.value) : '';
+    ctx.resolvedValue !== undefined ? String(ctx.resolvedValue) : '';
   const [focused, setFocused] = useState(false);
   const [draft, setDraft] = useState(valueStr);
 
@@ -144,7 +145,7 @@ const NumberControl: React.FC<{ ctx: PropControlContext }> = ({ ctx }) => {
   const commitDraft = (rawInput: string, finalize: boolean) => {
     const raw = rawInput.trim();
     if (!raw) {
-      if (finalize || ctx.field.min === undefined) {
+      if (ctx.value !== undefined && (finalize || ctx.field.min === undefined)) {
         ctx.onChange(undefined);
       }
       if (finalize) setDraft('');
@@ -163,7 +164,8 @@ const NumberControl: React.FC<{ ctx: PropControlContext }> = ({ ctx }) => {
       const aboveMax = ctx.field.max !== undefined && parsed > ctx.field.max;
       if (belowMin || aboveMax) return;
     }
-    ctx.onChange(parsed);
+    // Valid keystrokes already update the model. Blur must not add a duplicate undo entry.
+    if (parsed !== ctx.resolvedValue) ctx.onChange(parsed);
     if (finalize) {
       let clamped = parsed;
       if (ctx.field.min !== undefined) clamped = Math.max(ctx.field.min, clamped);
@@ -185,8 +187,7 @@ const NumberControl: React.FC<{ ctx: PropControlContext }> = ({ ctx }) => {
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
-      commitDraft(draft, true);
-      (e.currentTarget as HTMLInputElement).blur();
+      e.currentTarget.blur();
     } else if (e.key === 'Escape') {
       setDraft(valueStr);
       (e.currentTarget as HTMLInputElement).blur();
@@ -224,6 +225,7 @@ const NumberControl: React.FC<{ ctx: PropControlContext }> = ({ ctx }) => {
           onKeyDown={handleKeyDown}
           placeholder={placeholder ?? ctx.label}
           title={ctx.label}
+          aria-label={ctx.label}
           style={{ flex: 1, minWidth: 0, padding: '4px 6px' }}
         />
         <ResetPropButton ctx={ctx} />
@@ -311,7 +313,7 @@ const renderTextAreaControl = (
   ctx: PropControlContext,
   opts: { mono: boolean; defaultRows: number }
 ) => {
-  const strVal = ctx.value !== undefined ? String(ctx.value) : '';
+  const strVal = String(ctx.resolvedValue ?? '');
   const hideHeader = Boolean(ctx.hint?.hideLabel);
 
   return (
@@ -334,6 +336,7 @@ const renderTextAreaControl = (
         className="studio-textarea"
         rows={ctx.hint?.rows ?? opts.defaultRows}
         value={strVal}
+        aria-label={ctx.label}
         onChange={(e) => ctx.onChange(e.target.value)}
         placeholder={ctx.placeholder}
         spellCheck={!opts.mono}
@@ -401,6 +404,7 @@ const renderColorControl: PropControlRenderer = (ctx) => {
       <select
         className="studio-select"
         value={strVal}
+        aria-label={ctx.label}
         onChange={(e) => ctx.onChange(e.target.value)}
         title={ctx.label}
         style={{ flex: 1, minWidth: 0 }}
@@ -471,6 +475,7 @@ const renderShapeIdControl: PropControlRenderer = (ctx) => {
       <select
         className="studio-select"
         value={strVal}
+        aria-label={ctx.label}
         onChange={(e) => ctx.onChange(e.target.value)}
         title={ctx.label}
         style={{ flex: 1, minWidth: 0 }}
@@ -501,11 +506,10 @@ const renderShapeIdControl: PropControlRenderer = (ctx) => {
 };
 
 const renderNodeRefControl: PropControlRenderer = (ctx) => {
-  const strVal =
-    ctx.value !== undefined && ctx.value !== ''
-      ? String(ctx.value)
-      : '__free__';
-  const freeKey = ctx.hint?.freeLabelKey ?? 'inspector.fromFree';
+  const isReference = ctx.field.format === 'node-ref' && ctx.node.type !== 'connector';
+  const raw = String(ctx.resolvedValue ?? '');
+  const strVal = raw ? (isReference ? raw.replace(/^#/, '') : raw) : '__free__';
+  const freeKey = ctx.hint?.freeLabelKey ?? (isReference ? 'inspector.pickTarget' : 'inspector.fromFree');
   const nodeKey = ctx.hint?.nodeOptionKey ?? 'inspector.fromNode';
   const isKnownVertex =
     strVal === '__free__' || ctx.topVertices.some((v) => v.id === strVal);
@@ -517,7 +521,7 @@ const renderNodeRefControl: PropControlRenderer = (ctx) => {
         value={strVal}
         onChange={(e) => {
           const v = e.target.value;
-          ctx.onChange(v === '__free__' ? undefined : v);
+          ctx.onChange(v === '__free__' ? undefined : isReference ? '#' + v : v);
         }}
         title={ctx.label}
         style={{ flex: 1, minWidth: 0 }}

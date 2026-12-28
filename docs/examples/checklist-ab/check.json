@@ -1,0 +1,20 @@
+{
+  "ok": true,
+  "exporterId": "poster-svg",
+  "durationMs": 42095,
+  "scenes": [
+    {
+      "title": "早上到中午",
+      "startMs": 0,
+      "endMs": 28157
+    },
+    {
+      "title": "晚上复盘",
+      "startMs": 28807,
+      "endMs": 42095
+    }
+  ],
+  "parserWarnings": [],
+  "diagnostics": [],
+  "fontWarnings": []
+}

@@ -7,7 +7,8 @@ export type BuiltinLayoutMode =
   | 'mindmap'
   | 'concept-graph'
   | 'document'
-  | 'freeform';
+  | 'freeform'
+  | 'storyboard';
 export type LayoutMode = BuiltinLayoutMode | (string & {});
 
 export type BuiltinCameraMode =
@@ -23,6 +24,7 @@ export type BuiltinHandStyle =
   | 'hand-chalk'
   | 'hand-minimal'
   | 'tip-only'
+  | 'tip-fade'
   | 'hidden';
 export type HandStyle = BuiltinHandStyle | (string & {});
 

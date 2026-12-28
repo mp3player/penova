@@ -1,3 +1,4 @@
+import { positionActions } from '../../studio/actions';
 import React, { useEffect, useRef } from 'react';
 import {
   ArrowDown,
@@ -24,6 +25,9 @@ import { NodeInspector } from './NodeInspector';
 interface NodeTreeProps {
   nodes: SceneNode[];
   depth?: number;
+  duplicateNames: Set<string>;
+  useGroupPause: boolean;
+  stepOwner?: SceneNode;
   theme: ThemeId;
   selectedNodeId: string | null;
   expandedGroups: Set<string>;
@@ -60,6 +64,9 @@ function renderNodeIcon(node: SceneNode): React.ReactNode {
 export const NodeTree: React.FC<NodeTreeProps> = ({
   nodes,
   depth = 0,
+  duplicateNames,
+  useGroupPause,
+  stepOwner,
   theme,
   selectedNodeId,
   expandedGroups,
@@ -82,16 +89,17 @@ export const NodeTree: React.FC<NodeTreeProps> = ({
     const match = rootRef.current.querySelector<HTMLElement>(
       `[data-node-id="${CSS.escape(selectedNodeId)}"]`
     );
-    match?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    match?.firstElementChild?.firstElementChild?.scrollIntoView({ block: 'nearest' });
   }, [depth, selectedNodeId]);
 
   const content = nodes.map((node, idx) => {
+    const allowed = positionActions(idx, nodes.length);
     const isSelected = node.id === selectedNodeId;
     const isGroup = node.type === 'group';
     const isExpanded = isGroup && expandedGroups.has(node.id);
     const dotColor = resolveColorHex(theme, node.color);
 
-    let displayTitle = node.name;
+    let displayTitle = duplicateNames.has(node.name) ? `#${node.id} · ${node.name}` : node.name;
     if (node.type === 'text') {
       displayTitle = node.text.trim() || t('tree.emptyText');
     } else if (node.type === 'connector') {
@@ -113,7 +121,7 @@ export const NodeTree: React.FC<NodeTreeProps> = ({
         key={node.id}
         data-node-id={node.id}
         style={{
-          marginLeft: depth * 12,
+          marginLeft: depth > 0 && depth < 4 ? 8 : 0,
           display: 'flex',
           flexDirection: 'column',
           gap: 4,
@@ -202,6 +210,7 @@ export const NodeTree: React.FC<NodeTreeProps> = ({
                   />
 
                   <span
+                    title={displayTitle}
                     style={{
                       fontWeight: node.type === 'group' ? 600 : 500,
                       fontSize: depth > 0 ? 12 : 12.5,
@@ -234,9 +243,9 @@ export const NodeTree: React.FC<NodeTreeProps> = ({
                     type="button"
                     className="studio-btn"
                     style={{ width: 21, height: 21, padding: 0 }}
-                    disabled={idx === 0}
+                    disabled={!allowed.previous}
                     onClick={() => onMoveNode(node.id, -1)}
-                    title={t('tree.moveUp')}
+                    title={allowed.previous ? t('tree.moveUp') : t('move.first')}
                   >
                     <ArrowUp size={11} />
                   </button>
@@ -244,9 +253,9 @@ export const NodeTree: React.FC<NodeTreeProps> = ({
                     type="button"
                     className="studio-btn"
                     style={{ width: 21, height: 21, padding: 0 }}
-                    disabled={idx === nodes.length - 1}
+                    disabled={!allowed.next}
                     onClick={() => onMoveNode(node.id, 1)}
-                    title={t('tree.moveDown')}
+                    title={allowed.next ? t('tree.moveDown') : t('move.last')}
                   >
                     <ArrowDown size={11} />
                   </button>
@@ -265,6 +274,7 @@ export const NodeTree: React.FC<NodeTreeProps> = ({
               {isSelected && (
                 <NodeInspector
                   node={node}
+                  stepOwner={stepOwner}
                   shapeOptions={shapeOptions}
                   topVertices={topVertices}
                   supportsGroups={supportsGroups}
@@ -279,6 +289,9 @@ export const NodeTree: React.FC<NodeTreeProps> = ({
                 <NodeTree
                   nodes={node.children}
                   depth={depth + 1}
+                  duplicateNames={duplicateNames}
+                  useGroupPause={useGroupPause}
+                  stepOwner={useGroupPause ? stepOwner ?? node : undefined}
                   theme={theme}
                   selectedNodeId={selectedNodeId}
                   expandedGroups={expandedGroups}

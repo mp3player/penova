@@ -378,7 +378,8 @@ export function computeConnectorBowMap(
 
 export function computeBounds(
   nodes: PositionedSceneNode[],
-  zones: GroupBox[]
+  zones: GroupBox[],
+  margin = 48
 ): Rect {
   if (nodes.length === 0 && zones.length === 0) {
     return { x: -400, y: -225, width: 800, height: 450 };
@@ -425,7 +426,6 @@ export function computeBounds(
     return { x: -400, y: -225, width: 800, height: 450 };
   }
 
-  const margin = 48;
   return {
     x: minX - margin,
     y: minY - margin,

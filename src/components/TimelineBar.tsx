@@ -1,5 +1,7 @@
 import React, { useRef } from 'react';
 import {
+  Presentation,
+  CornerUpLeft,
   Pause,
   Play,
   Repeat1,
@@ -15,6 +17,9 @@ import {
 import { useI18n } from '../i18n';
 
 interface TimelineBarProps {
+  presenting: boolean;
+  exporting: boolean;
+  onPresent: () => void;
   compiledProject: CompiledProjectTimeline;
   tMs: number;
   isPlaying: boolean;
@@ -39,6 +44,7 @@ function formatTime(ms: number): string {
 }
 
 export const TimelineBar: React.FC<TimelineBarProps> = ({
+  presenting, exporting, onPresent,
   compiledProject,
   tMs,
   isPlaying,
@@ -51,6 +57,10 @@ export const TimelineBar: React.FC<TimelineBarProps> = ({
   onChangeSpeed,
 }) => {
   const { t, pluginName, transitionShort } = useI18n();
+  const playRef = useRef<HTMLButtonElement>(null);
+  React.useEffect(() => {
+    if (presenting) playRef.current?.focus();
+  }, [presenting]);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const total = Math.max(1, compiledProject.totalDurationMs);
   const evalState = evaluateProjectAt(compiledProject, tMs);
@@ -172,6 +182,7 @@ export const TimelineBar: React.FC<TimelineBarProps> = ({
           <button
             type="button"
             className="studio-btn primary"
+            ref={playRef}
             onClick={onTogglePlay}
             style={{ width: 82 }}
           >
@@ -186,10 +197,10 @@ export const TimelineBar: React.FC<TimelineBarProps> = ({
             title={t('timeline.restartTitle')}
           >
             <RotateCcw size={13} />
-            {t('timeline.restart')}
+            <span>{t('timeline.restart')}</span>
           </button>
 
-          {isMultiScene && (
+          {isMultiScene && !presenting && (
             <button
               type="button"
               className={`studio-btn ${loopCurrentScene ? 'active' : ''}`}
@@ -201,7 +212,7 @@ export const TimelineBar: React.FC<TimelineBarProps> = ({
               }
             >
               <Repeat1 size={13} />
-              {t('timeline.loopSceneBtn')}
+              <span>{t('timeline.loopSceneBtn')}</span>
             </button>
           )}
 
@@ -236,9 +247,14 @@ export const TimelineBar: React.FC<TimelineBarProps> = ({
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <button className="studio-btn" disabled={exporting} onClick={onPresent}
+            title={presenting ? t('timeline.back') : t('timeline.present')}>
+            {presenting ? <CornerUpLeft size={14} /> : <Presentation size={14} />}
+            {presenting ? t('timeline.back') : t('timeline.present')}
+          </button>
           {statusLabel && (
-            <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+            <span className="timeline-status" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
               {t('timeline.nowPrefix')}
               <strong style={{ color: 'var(--accent)', fontWeight: 600 }}>
                 {statusLabel}
@@ -246,7 +262,11 @@ export const TimelineBar: React.FC<TimelineBarProps> = ({
             </span>
           )}
 
-          <div className="studio-pill-group" title={t('timeline.speedTitle')}>
+          <select className="studio-select speed-select" aria-label={t('timeline.speedTitle')}
+            value={speed} onChange={e => onChangeSpeed(Number(e.target.value))}>
+            {SPEED_OPTIONS.map(sp => <option key={sp} value={sp}>{sp}×</option>)}
+          </select>
+          <div className="studio-pill-group speed-buttons" title={t('timeline.speedTitle')}>
             {SPEED_OPTIONS.map((sp) => (
               <button
                 key={sp}

@@ -1,3 +1,4 @@
+import { positionActions } from '../studio/actions';
 import React from 'react';
 import {
   ArrowRight,
@@ -35,11 +36,15 @@ export const SceneStrip: React.FC<SceneStripProps> = ({
   onChangeTransition,
 }) => {
   const { t, pluginName } = useI18n();
+  const activeRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    activeRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activeSceneIndex, project.scenes.length]);
   const transitions = useRegistryList(transitionRegistry);
-  const canMultiActions = project.scenes.length > 1;
+
 
   return (
-    <div
+    <div className="scene-strip"
       style={{
         height: 36,
         flexShrink: 0,
@@ -80,6 +85,7 @@ export const SceneStrip: React.FC<SceneStripProps> = ({
         </span>
 
         {project.scenes.map((scene, idx) => {
+          const allowed = positionActions(idx, project.scenes.length);
           const isActive = idx === activeSceneIndex;
           const activeTrans = scene.transitionOut?.type ?? 'chalkboard-eraser';
           const sceneDisplayTitle =
@@ -87,7 +93,7 @@ export const SceneStrip: React.FC<SceneStripProps> = ({
 
           return (
             <React.Fragment key={scene.id}>
-              <div
+              <div ref={isActive ? activeRef : undefined}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -161,14 +167,14 @@ export const SceneStrip: React.FC<SceneStripProps> = ({
                     >
                       <Copy size={11} />
                     </button>
-                    {canMultiActions && (
+                    {allowed.deleteScene && (
                       <>
                         <button
                           type="button"
                           className="studio-btn"
                           onClick={() => onMoveScene(idx, -1)}
-                          disabled={idx === 0}
-                          title={t('scenes.movePrevTitle')}
+                          disabled={!allowed.previous}
+                          title={allowed.previous ? t('scenes.movePrevTitle') : t('move.first')}
                           style={{
                             width: 18,
                             height: 20,
@@ -183,8 +189,8 @@ export const SceneStrip: React.FC<SceneStripProps> = ({
                           type="button"
                           className="studio-btn"
                           onClick={() => onMoveScene(idx, 1)}
-                          disabled={idx === project.scenes.length - 1}
-                          title={t('scenes.moveNextTitle')}
+                          disabled={!allowed.next}
+                          title={allowed.next ? t('scenes.moveNextTitle') : t('move.last')}
                           style={{
                             width: 18,
                             height: 20,
@@ -216,7 +222,7 @@ export const SceneStrip: React.FC<SceneStripProps> = ({
                 )}
               </div>
 
-              {idx < project.scenes.length - 1 && (
+              {allowed.transition && (
                 <div
                   style={{
                     display: 'inline-flex',

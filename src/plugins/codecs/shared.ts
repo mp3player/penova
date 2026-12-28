@@ -78,12 +78,14 @@ export function unquoteMetaString(raw: string): string {
 export function formatMetaString(raw: string): string {
   const trimmed = raw.trim();
   const needsQuoting =
+    raw !== trimmed ||
     /[\r\n,，;；:{}"'\\]/.test(trimmed) ||
+    trimmed === '' ||
     trimmed === 'true' ||
     trimmed === 'false' ||
     (trimmed !== '' && !Number.isNaN(Number(trimmed)));
   if (needsQuoting) {
-    const escaped = trimmed
+    const escaped = raw
       .replace(/\\/g, '\\\\')
       .replace(/"/g, '\\"')
       .replace(/\r?\n/g, '\\n');

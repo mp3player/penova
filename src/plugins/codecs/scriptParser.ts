@@ -22,7 +22,7 @@ import {
   TextSceneNode,
 } from '../../model/scene';
 import { SceneTextCodec } from '../contracts';
-import { shapeRegistry } from '../registry';
+import { sceneNodeRegistry, shapeRegistry } from '../registry';
 import { isMermaidScript, parseMermaidToScene } from './mermaidCodec';
 import {
   extractTrailingMetaBlock,
@@ -702,7 +702,7 @@ export function parseScriptToScene(
     let customKind: string | undefined;
 
     const kindMatch = body.match(
-      /^\[([a-zA-Z0-9_:-]+?)(?:#([a-zA-Z0-9_:-]+))?\]\s*(.+)$/
+      /^\[([a-zA-Z0-9_:-]+?)(?:#([a-zA-Z0-9_:\u4e00-\u9fa5-]+))?\]\s*(.+)$/
     );
     if (kindMatch) {
       const rawTag = kindMatch[1];
@@ -1139,6 +1139,46 @@ function isStandardCardGroup(node: GroupSceneNode): boolean {
   return true;
 }
 
+// Fields that store IDs must keep their target IDs even when labels are unique.
+export function collectNodeReferences(nodes: SceneNode[]): Set<string> {
+  const ids = new Set<string>();
+  function visit(node: SceneNode) {
+    if (node.type === 'group') node.children.forEach(visit);
+    if (!isCustomSceneNode(node)) return;
+    const plugin = sceneNodeRegistry.get(resolveCustomNodeKind(node));
+    for (const field of plugin?.propFields ?? []) {
+      if (field.format !== 'node-ref') continue;
+      for (const key of [field.key, ...(field.aliases ?? [])]) {
+        const value = node.props?.[key];
+        if (typeof value === 'string' && value) ids.add(value.replace(/^#/, ''));
+      }
+    }
+  }
+  nodes.forEach(visit);
+  return ids;
+}
+
+export function appendGraphNode(this: SceneTextCodec, text: string, scene: LessonScene, node: SceneNode): string {
+  // Generated scripts omit unreferenced IDs. Re-emit them when a new reference needs one.
+  const prefix = text.trimEnd();
+  const references = node.type === 'connector' || collectNodeReferences([node]).size > 0;
+  if (isMermaidScript(text) || (references && prefix === this.serialize(scene).trimEnd())) {
+    return this.serialize({ ...scene, nodes: [...scene.nodes, node] });
+  }
+  const lines: string[] = [];
+  if (node.type === 'connector') {
+    const ref = (id?: string) => {
+      const target = scene.nodes.find(n => n.id === id);
+      return target && !prefix.includes(`#${id}]`) ? getTopLevelDisplayLabel(target) : `#${id}`;
+    };
+    lines.push(`${ref(node.fromId)} -> ${ref(node.toId)}`);
+  } else {
+    serializeNodeLines(node, 0, lines, new Map(), new Map(), [],
+      new Map(), new Set(), new Set([node.id]));
+  }
+  return [prefix, lines.join('\n')].filter(Boolean).join('\n\n');
+}
+
 export function serializeNodeLines(
   node: SceneNode,
   indentLevel: number,
@@ -1147,7 +1187,8 @@ export function serializeNodeLines(
   idToColor: Map<string, ChalkColor>,
   connectors: ConnectorSceneNode[],
   labelCounts: Map<string, number>,
-  referencedIds: Set<string> = new Set<string>()
+  referencedIds: Set<string> = new Set<string>(),
+  pinnedIds: Set<string> = new Set<string>()
 ): void {
   if (node.type === 'connector') {
     connectors.push(node);
@@ -1159,7 +1200,7 @@ export function serializeNodeLines(
   if (isCustomSceneNode(node)) {
     const kind = resolveCustomNodeKind(node);
     const singleLineName = escapeInlineText(node.name);
-    const disambiguate =
+    const disambiguate = pinnedIds.has(node.id) ||
       (indentLevel === 0 &&
         ((labelCounts.get(singleLineName) ?? 0) > 1 ||
           (referencedIds.has(node.id) &&
@@ -1193,7 +1234,7 @@ export function serializeNodeLines(
 
   if (node.type === 'text') {
     const singleLineText = escapeInlineText(node.text);
-    const disambiguate =
+    const disambiguate = pinnedIds.has(node.id) ||
       (indentLevel === 0 &&
         ((labelCounts.get(singleLineText) ?? 0) > 1 ||
           (referencedIds.has(node.id) &&
@@ -1233,7 +1274,7 @@ export function serializeNodeLines(
 
   if (node.type === 'shape') {
     const singleLineName = escapeInlineText(node.name);
-    const disambiguate =
+    const disambiguate = pinnedIds.has(node.id) ||
       (indentLevel === 0 &&
         ((labelCounts.get(singleLineName) ?? 0) > 1 ||
           (referencedIds.has(node.id) &&
@@ -1275,7 +1316,7 @@ export function serializeNodeLines(
   if (indentLevel === 0 && isStandardCardGroup(node)) {
     const summary = getCardSummary(node);
     const singleLineLabel = escapeInlineText(summary.label);
-    const disambiguate =
+    const disambiguate = pinnedIds.has(node.id) ||
       (labelCounts.get(singleLineLabel) ?? 0) > 1 ||
       (referencedIds.has(node.id) &&
         hasAmbiguousConnectorChars(singleLineLabel));
@@ -1306,7 +1347,7 @@ export function serializeNodeLines(
   }
 
   const groupName = escapeInlineText(node.name);
-  const disambiguate =
+  const disambiguate = pinnedIds.has(node.id) ||
     (indentLevel === 0 &&
       ((labelCounts.get(groupName) ?? 0) > 1 ||
         (referencedIds.has(node.id) &&
@@ -1343,7 +1384,8 @@ export function serializeNodeLines(
       idToColor,
       connectors,
       labelCounts,
-      referencedIds
+      referencedIds,
+      pinnedIds
     );
   }
 }
@@ -1391,13 +1433,21 @@ export function serializeConnectorLines(
   return lines;
 }
 
-export function serializeSceneToScript(scene: LessonScene): string {
+export function serializeSceneToScript(scene: LessonScene, preserveIds = false): string {
   const lines: string[] = [];
   lines.push(`# ${scene.title}`);
   lines.push('');
 
   const labelCounts = new Map<string, number>();
   const referencedIds = new Set<string>();
+  const pinnedIds = collectNodeReferences(scene.nodes);
+  if (preserveIds) {
+    const pin = (node: SceneNode) => {
+      pinnedIds.add(node.id);
+      if (node.type === 'group') node.children.forEach(pin);
+    };
+    scene.nodes.forEach(pin);
+  }
   for (const node of scene.nodes) {
     if (node.type === 'connector') {
       if (node.fromId) referencedIds.add(node.fromId);
@@ -1421,7 +1471,8 @@ export function serializeSceneToScript(scene: LessonScene): string {
       idToColor,
       connectors,
       labelCounts,
-      referencedIds
+      referencedIds,
+      pinnedIds
     );
   }
 
@@ -1436,6 +1487,7 @@ export function serializeSceneToScript(scene: LessonScene): string {
 
 export const graphScriptCodec: SceneTextCodec = {
   id: 'graph-dsl',
+  appendNode: appendGraphNode,
   label: 'Graph Script',
   hintTitle: 'Quick Graph Script (Live Two-Way Sync)',
   hintLines: [

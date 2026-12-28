@@ -121,6 +121,9 @@ export const codeNodePlugin: SceneNodePlugin = {
   snippet:
     '[node:code] Snippet {color: cyan, title: "demo.ts", lines: "const x = 1;\\nrender(x);"}',
   propFields: codeProps.fields,
+  primaryTextKey: 'title',
+  primaryTextFallback: node => node.name || 'script.penova.md',
+  advancedKeys: ['width'],
   measure(node, ctx) {
     const lines = parseCodeLines(node);
     const title =

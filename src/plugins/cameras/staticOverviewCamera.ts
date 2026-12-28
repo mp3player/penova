@@ -5,6 +5,6 @@ export const staticOverviewCameraPlugin: CameraPlugin = {
   id: 'static-overview',
   name: 'Overview',
   evaluate(ctx) {
-    return fitBounds(ctx.fullBounds, ctx.viewportW, ctx.viewportH, 56, 0.22, 1.35);
+    return fitBounds(ctx.fullBounds, ctx.viewportW, ctx.viewportH, 56, 0, 1.35);
   },
 };

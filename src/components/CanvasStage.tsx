@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  SlidersHorizontal,
   Copy,
   FileText,
   GitFork,
@@ -52,6 +53,7 @@ import {
 import { useI18n } from '../i18n';
 
 interface CanvasStageProps {
+  presenting: boolean;
   scene: LessonScene;
   compiledProject: CompiledProjectTimeline;
   tMs: number;
@@ -102,6 +104,7 @@ function readInlineEditableText(
 
 export const CanvasStage: React.FC<CanvasStageProps> = ({
   scene,
+  presenting,
   compiledProject,
   tMs,
   isPlaying,
@@ -126,6 +129,32 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const { locale, t, pluginName } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const [compact, setCompact] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  useEffect(() => {
+    if (!compact || presenting) setSettingsOpen(false);
+  }, [compact, presenting]);
+  const settingsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const dismiss = (e: PointerEvent) => {
+      if (!settingsRef.current?.contains(e.target as Node)) setSettingsOpen(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setSettingsOpen(false);
+        settingsRef.current?.querySelector('button')?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [settingsOpen]);
 
   const [viewportSize, setViewportSize] = useState({ width: 960, height: 540 });
   const [manualCamera, setManualCamera] = useState<CameraState | null>(null);
@@ -156,11 +185,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
   // Reset manual pan/zoom and inline editor when starting playback or changing preset/scene/ratio
   useEffect(() => {
-    if (isPlaying) {
+    if (isPlaying && !presenting) {
       setManualCamera(null);
       setInlineEdit(null);
     }
-  }, [isPlaying]);
+  }, [isPlaying, presenting]);
 
   useEffect(() => {
     setManualCamera(null);
@@ -174,8 +203,9 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
-      const padX = 24;
-      const padY = 16;
+      setCompact(rect.width < 890);
+      const padX = rect.width < 780 ? 12 : 20;
+      const padY = 10;
       const availW = Math.max(240, rect.width - padX * 2);
       const availH = Math.max(180, rect.height - padY * 2);
       const targetRatio = scene.aspectRatio === '9:16' ? 9 / 16 : 16 / 9;
@@ -188,8 +218,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       }
 
       setViewportSize({
-        width: Math.max(200, Math.floor(w)),
-        height: Math.max(180, Math.floor(h)),
+        width: Math.floor(w),
+        height: Math.floor(h),
       });
     };
 
@@ -222,16 +252,17 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     renderProjectFrame(ctx, cssW, cssH, compiledProject, tMs, {
       dpr,
-      manualCamera,
+      manualCamera: presenting ? null : manualCamera,
       selectedNodeId,
       hoveredNodeId,
-      showUiOverlays: !isPlaying,
+      showUiOverlays: !isPlaying && !presenting,
     });
     ctx.restore();
   }, [
     compiledProject,
     tMs,
     viewportSize,
+    presenting,
     manualCamera,
     selectedNodeId,
     hoveredNodeId,
@@ -495,125 +526,141 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       }}
     >
       {/* Compact 1-row Canvas Toolbar */}
-      <div
+      <div className="canvas-tools"
         style={{
-          padding: '8px 14px 4px',
+          padding: '7px 10px 5px',
           display: 'flex',
           alignItems: 'center',
-          flexWrap: 'wrap',
           justifyContent: 'center',
           gap: 7,
           flexShrink: 0,
-          zIndex: 10,
+          zIndex: 20,
         }}
       >
-        <div className="studio-pill-group" title={t('canvas.layoutGroupTitle')}>
-          {layouts.map((plugin) => (
-            <button
-              key={plugin.id}
-              type="button"
-              className={`studio-pill-item ${
-                scene.layoutMode === plugin.id ? 'active' : ''
-              }`}
-              onClick={() => onChangeLayoutMode(plugin.id)}
-            >
-              {renderLayoutIcon(plugin.icon)}
-              {pluginName(plugin.id, plugin.name)}
+        <div className="studio-pill-group layout-select" title={t('canvas.layoutGroupTitle')}>
+          {renderLayoutIcon(layouts.find(p => p.id === scene.layoutMode)?.icon ?? 'flow-lr')}
+          <select className="studio-select" aria-label={t('canvas.layoutGroupTitle')}
+            value={scene.layoutMode} onChange={e => onChangeLayoutMode(e.target.value as LayoutMode)}>
+            {layouts.map(p => <option key={p.id} value={p.id}>{pluginName(p.id, p.name)}</option>)}
+          </select>
+        </div>
+        <div ref={settingsRef} className={compact ? 'compact-settings' : 'wide-settings'}>
+          {compact && (
+            <button className="studio-btn" aria-expanded={settingsOpen} title={t('canvas.settings')}
+              onClick={() => setSettingsOpen(v => !v)}>
+              <SlidersHorizontal size={14} /><span>{t('canvas.settings')}</span>
             </button>
-          ))}
-        </div>
+          )}
+          {(!compact || settingsOpen) && (
+            <div className={compact ? 'studio-popover stage-options' : 'stage-options'}>
+              <div
+                className="studio-pill-group"
+                title={t('canvas.cameraGroupTitle')}
+                style={{ padding: '2px 6px', gap: 5 }}
+              >
+                <Camera size={13} color="var(--text-muted)" />
+                <select
+                  className="studio-select"
+                  aria-label={t('canvas.cameraGroupTitle')}
+                  value={scene.cameraMode}
+                  onChange={(e) => {
+                    setManualCamera(null);
+                    onChangeCameraMode(e.target.value as CameraMode);
+                  }}
+                  style={{
+                    width: 'auto',
+                    height: 26,
+                    padding: '0 4px',
+                    border: 'none',
+                    background: 'transparent',
+                    fontSize: 12,
+                    boxShadow: 'none',
+                  }}
+                >
+                  {cameras.map((camPlugin) => (
+                    <option key={camPlugin.id} value={camPlugin.id} style={{ background: '#161b22' }}>
+                      {t('canvas.cameraLabel')}: {pluginName(camPlugin.id, camPlugin.name)}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-        <div
-          className="studio-pill-group"
-          title={t('canvas.cameraGroupTitle')}
-          style={{ padding: '2px 6px', gap: 5 }}
-        >
-          <Camera size={13} color="var(--text-muted)" />
-          <select
-            className="studio-select"
-            aria-label={t('canvas.cameraGroupTitle')}
-            value={scene.cameraMode}
-            onChange={(e) => {
-              setManualCamera(null);
-              onChangeCameraMode(e.target.value as CameraMode);
-            }}
-            style={{
-              width: 'auto',
-              height: 26,
-              padding: '0 4px',
-              border: 'none',
-              background: 'transparent',
-              fontSize: 12,
-              boxShadow: 'none',
-            }}
-          >
-            {cameras.map((camPlugin) => (
-              <option key={camPlugin.id} value={camPlugin.id} style={{ background: '#161b22' }}>
-                {t('canvas.cameraLabel')}: {pluginName(camPlugin.id, camPlugin.name)}
-              </option>
-            ))}
-          </select>
-        </div>
+              <div
+                className="studio-pill-group"
+                title={t('canvas.handGroupTitle')}
+                style={{ padding: '2px 6px', gap: 5 }}
+              >
+                <Hand size={13} color="var(--text-muted)" />
+                <select
+                  className="studio-select"
+                  aria-label={t('canvas.handGroupTitle')}
+                  value={scene.handStyle}
+                  onChange={(e) => onChangeHandStyle(e.target.value as HandStyle)}
+                  style={{
+                    width: 'auto',
+                    height: 26,
+                    padding: '0 4px',
+                    border: 'none',
+                    background: 'transparent',
+                    fontSize: 12,
+                    boxShadow: 'none',
+                  }}
+                >
+                  {hands.map((hand) => (
+                    <option key={hand.id} value={hand.id} style={{ background: '#161b22' }}>
+                      {t('canvas.handLabel')}: {pluginName(hand.id, hand.name)}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-        <div
-          className="studio-pill-group"
-          title={t('canvas.handGroupTitle')}
-          style={{ padding: '2px 6px', gap: 5 }}
-        >
-          <Hand size={13} color="var(--text-muted)" />
-          <select
-            className="studio-select"
-            aria-label={t('canvas.handGroupTitle')}
-            value={scene.handStyle}
-            onChange={(e) => onChangeHandStyle(e.target.value as HandStyle)}
-            style={{
-              width: 'auto',
-              height: 26,
-              padding: '0 4px',
-              border: 'none',
-              background: 'transparent',
-              fontSize: 12,
-              boxShadow: 'none',
-            }}
-          >
-            {hands.map((hand) => (
-              <option key={hand.id} value={hand.id} style={{ background: '#161b22' }}>
-                {t('canvas.handLabel')}: {pluginName(hand.id, hand.name)}
-              </option>
-            ))}
-          </select>
-        </div>
+              <div
+                className="studio-pill-group"
+                title={t('canvas.fontGroupTitle')}
+                style={{ padding: '2px 6px', gap: 5 }}
+              >
+                <Type size={13} color="var(--text-muted)" />
+                <select
+                  className="studio-select"
+                  aria-label={t('canvas.fontGroupTitle')}
+                  value={scene.font ?? 'theme-default'}
+                  onChange={(e) => onChangeFont(e.target.value as SceneFontPreset)}
+                  style={{
+                    width: 'auto',
+                    height: 26,
+                    padding: '0 4px',
+                    border: 'none',
+                    background: 'transparent',
+                    fontSize: 12,
+                    boxShadow: 'none',
+                  }}
+                >
+                  {SCENE_FONT_PRESETS.map((fp) => (
+                    <option key={fp.id} value={fp.id} style={{ background: '#161b22' }}>
+                      {t('canvas.fontLabel')}:{' '}
+                      {locale === 'zh-CN' ? fp.labelZh : fp.labelEn}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-        <div
-          className="studio-pill-group"
-          title={t('canvas.fontGroupTitle')}
-          style={{ padding: '2px 6px', gap: 5 }}
-        >
-          <Type size={13} color="var(--text-muted)" />
-          <select
-            className="studio-select"
-            aria-label={t('canvas.fontGroupTitle')}
-            value={scene.font ?? 'theme-default'}
-            onChange={(e) => onChangeFont(e.target.value as SceneFontPreset)}
-            style={{
-              width: 'auto',
-              height: 26,
-              padding: '0 4px',
-              border: 'none',
-              background: 'transparent',
-              fontSize: 12,
-              boxShadow: 'none',
-            }}
-          >
-            {SCENE_FONT_PRESETS.map((fp) => (
-              <option key={fp.id} value={fp.id} style={{ background: '#161b22' }}>
-                {t('canvas.fontLabel')}:{' '}
-                {locale === 'zh-CN' ? fp.labelZh : fp.labelEn}
-              </option>
-            ))}
-          </select>
+              {showReset && (
+                <button
+                  type="button"
+                  className="studio-btn"
+                  onClick={() => {
+                    setManualCamera(null);
+                    onResetAdjustments();
+                  }}
+                  title={t('canvas.resetAdjustmentsTitle')}
+                >
+                  <RotateCcw size={13} />
+                  {t('canvas.resetAdjustmentsBtn')}
+                </button>
+              )}
+            </div>
+          )}
         </div>
-
         <button
           type="button"
           className={`studio-btn ${soundEnabled ? 'active' : ''}`}
@@ -626,21 +673,6 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
           {soundEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
           <span>{t('canvas.soundBtn')}</span>
         </button>
-
-        {showReset && (
-          <button
-            type="button"
-            className="studio-btn"
-            onClick={() => {
-              setManualCamera(null);
-              onResetAdjustments();
-            }}
-            title={t('canvas.resetAdjustmentsTitle')}
-          >
-            <RotateCcw size={13} />
-            {t('canvas.resetAdjustmentsBtn')}
-          </button>
-        )}
       </div>
 
       {/* Board Viewport Slot */}
@@ -656,7 +688,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         }}
       >
         {/* Dismissible Local Draft Notice Pill */}
-        {restoredFromDraft && (
+        {!presenting && restoredFromDraft && (
           <div
             style={{
               position: 'absolute',
@@ -761,7 +793,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                     inlineEdit.screenY - 18
                   )
                 ),
-                width: inlineEdit.width,
+                width: Math.min(inlineEdit.width, viewportSize.width - 24),
                 zIndex: 25,
                 display: 'flex',
                 flexDirection: 'column',
@@ -811,98 +843,83 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
             </div>
           )}
 
-          {/* Bottom-Right Floating Zoom & Node Action HUD */}
-          <div className="studio-canvas-hud">
-            {!isPlaying && selectedNodeId && (
-              <>
-                <button
-                  type="button"
-                  className="studio-pill-item"
-                  onClick={() => onDuplicateNode(selectedNodeId)}
-                  title={t('canvas.duplicateNodeTitle')}
-                  style={{ height: 24, padding: '0 6px' }}
-                >
-                  <Copy size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="studio-pill-item"
-                  onClick={() => onDeleteNode(selectedNodeId)}
-                  title={t('canvas.deleteNodeTitle')}
-                  style={{ height: 24, padding: '0 6px', color: '#fca5a5' }}
-                >
-                  <Trash2 size={12} />
-                </button>
-                <div
-                  style={{
-                    width: 1,
-                    height: 14,
-                    background: 'var(--border-subtle)',
-                    margin: '0 2px',
-                  }}
-                />
-              </>
-            )}
-            <button
-              type="button"
-              className="studio-pill-item"
-              onClick={() => adjustZoomBy(0.88)}
-              title={t('canvas.zoomOutTitle')}
-              style={{ height: 24, padding: '0 6px' }}
-            >
-              <ZoomOut size={12} />
-            </button>
-            <button
-              type="button"
-              className="studio-pill-item"
-              onClick={() => setManualCamera(null)}
-              title={t('canvas.zoomFitTitle')}
-              style={{
-                height: 24,
-                padding: '0 6px',
-                fontFamily: 'var(--font-mono)',
-                fontSize: 11,
-                minWidth: 44,
-                justifyContent: 'center',
-              }}
-            >
-              {manualCamera ? `${zoomPct}%` : <Maximize2 size={11} />}
-            </button>
-            <button
-              type="button"
-              className="studio-pill-item"
-              onClick={() => adjustZoomBy(1.14)}
-              title={t('canvas.zoomInTitle')}
-              style={{ height: 24, padding: '0 6px' }}
-            >
-              <ZoomIn size={12} />
-            </button>
-          </div>
         </div>
       </div>
 
-      {/* Subtle interaction hint bar */}
-      <div
-        style={{
-          height: 24,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          fontSize: 11,
-          color: 'var(--text-muted)',
-          flexShrink: 0,
-        }}
-      >
-        {evalState.kind === 'transition'
-          ? t('canvas.hintTransition', {
-              name: pluginName(
-                evalState.transitionId,
-                evalState.transitionName
-              ),
-            })
-          : isPlaying
-          ? t('canvas.hintPlaying')
-          : t('canvas.hintPaused')}
+      <div className="stage-actions">
+        <span className="canvas-hint">
+          {evalState.kind === 'transition'
+            ? t('canvas.hintTransition', {
+                name: pluginName(evalState.transitionId, evalState.transitionName),
+              })
+            : isPlaying ? t('canvas.hintPlaying') : t('canvas.hintPaused')}
+        </span>
+        <div className="studio-canvas-hud">
+          {!isPlaying && selectedNodeId && (
+            <>
+              <button
+                type="button"
+                className="studio-pill-item"
+                onClick={() => onDuplicateNode(selectedNodeId)}
+                title={t('canvas.duplicateNodeTitle')}
+                style={{ height: 24, padding: '0 6px' }}
+              >
+                <Copy size={12} />
+              </button>
+              <button
+                type="button"
+                className="studio-pill-item"
+                onClick={() => onDeleteNode(selectedNodeId)}
+                title={t('canvas.deleteNodeTitle')}
+                style={{ height: 24, padding: '0 6px', color: '#fca5a5' }}
+              >
+                <Trash2 size={12} />
+              </button>
+              <div
+                style={{
+                  width: 1,
+                  height: 14,
+                  background: 'var(--border-subtle)',
+                  margin: '0 2px',
+                }}
+              />
+            </>
+          )}
+          <button
+            type="button"
+            className="studio-pill-item"
+            onClick={() => adjustZoomBy(0.88)}
+            title={t('canvas.zoomOutTitle')}
+            style={{ height: 24, padding: '0 6px' }}
+          >
+            <ZoomOut size={12} />
+          </button>
+          <button
+            type="button"
+            className="studio-pill-item"
+            onClick={() => setManualCamera(null)}
+            title={t('canvas.zoomFitTitle')}
+            style={{
+              height: 24,
+              padding: '0 6px',
+              fontFamily: 'var(--font-mono)',
+              fontSize: 11,
+              minWidth: 44,
+              justifyContent: 'center',
+            }}
+          >
+            {manualCamera ? `${zoomPct}%` : <Maximize2 size={11} />}
+          </button>
+          <button
+            type="button"
+            className="studio-pill-item"
+            onClick={() => adjustZoomBy(1.14)}
+            title={t('canvas.zoomInTitle')}
+            style={{ height: 24, padding: '0 6px' }}
+          >
+            <ZoomIn size={12} />
+          </button>
+        </div>
       </div>
     </main>
   );

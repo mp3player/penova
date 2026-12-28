@@ -16,6 +16,7 @@ import {
 } from './nodes/sketchNodePlugin';
 import { codeNodePlugin } from './nodes/codeNodePlugin';
 import { chartNodePlugin } from './nodes/chartNodePlugin';
+import { orbitNodePlugin } from './nodes/orbitNodePlugin';
 import { waveNodePlugin } from './nodes/waveNodePlugin';
 import { annotateNodePlugin } from './nodes/annotateNodePlugin';
 
@@ -31,7 +32,7 @@ import { flowVerticalPlugin } from './layouts/flowVerticalPlugin';
 import { mindmapPlugin } from './layouts/mindmapPlugin';
 import { conceptGraphPlugin } from './layouts/conceptGraphPlugin';
 import { documentLayoutPlugin } from './layouts/documentLayoutPlugin';
-import { freeformLayoutPlugin } from './layouts/freeformLayoutPlugin';
+import { freeformLayoutPlugin, storyboardLayoutPlugin } from './layouts/freeformLayoutPlugin';
 
 import { chalkboardPlugin } from './presentations/chalkboardPlugin';
 import { whiteboardPlugin } from './presentations/whiteboardPlugin';
@@ -52,7 +53,7 @@ import { inkGridGlyphProvider } from './glyphs/inkGridProvider';
 
 import { illustratedHandPlugin } from './hands/illustratedHandPlugin';
 import { minimalHandPlugin } from './hands/minimalHandPlugin';
-import { tipOnlyHandPlugin } from './hands/tipOnlyHandPlugin';
+import { fadingTipHandPlugin, tipOnlyHandPlugin } from './hands/tipOnlyHandPlugin';
 import { hiddenHandPlugin } from './hands/hiddenHandPlugin';
 import { createImageHandPlugin } from './hands/imageHandFactory';
 
@@ -97,6 +98,7 @@ export function registerBuiltinPlugins(): void {
   sceneNodeRegistry.register(codeNodePlugin, { override: true });
   sceneNodeRegistry.register(chartNodePlugin, { override: true });
   sceneNodeRegistry.register(waveNodePlugin, { override: true });
+  sceneNodeRegistry.register(orbitNodePlugin, { override: true });
   sceneNodeRegistry.register(annotateNodePlugin, { override: true });
 
   // Register layouts
@@ -106,6 +108,7 @@ export function registerBuiltinPlugins(): void {
   layoutRegistry.register(conceptGraphPlugin, { override: true });
   layoutRegistry.register(documentLayoutPlugin, { override: true });
   layoutRegistry.register(freeformLayoutPlugin, { override: true });
+  layoutRegistry.register(storyboardLayoutPlugin, { override: true });
 
   // Register presentations
   presentationRegistry.register(chalkboardPlugin, { override: true });
@@ -122,6 +125,7 @@ export function registerBuiltinPlugins(): void {
   handRegistry.register(illustratedHandPlugin, { override: true });
   handRegistry.register(minimalHandPlugin, { override: true });
   handRegistry.register(tipOnlyHandPlugin, { override: true });
+  handRegistry.register(fadingTipHandPlugin, { override: true });
   handRegistry.register(hiddenHandPlugin, { override: true });
 
   // Register cameras

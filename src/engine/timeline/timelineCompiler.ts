@@ -16,7 +16,7 @@ import {
 } from '../../plugins/registry';
 import { isOverlaySceneNode } from '../../plugins/layouts/shared';
 import { buildStrokeCornerTimeTable } from '../../sdk/strokePath';
-import { isMonospaceFont } from '../layout/textMeasure';
+import { fitTextFontSize, isMonospaceFont } from '../layout/textMeasure';
 import { ComputedLayout, PositionedSceneNode } from '../layout/diagramLayout';
 import { resolveScenePacing } from './pacing';
 import { resolveColorHex } from '../render/themes';
@@ -30,6 +30,7 @@ import {
 } from '../sketch/handDrawnGeometry';
 import {
   getGlyphStrokeData,
+  getGlyphTimingStrokeCount,
   getGlyphTipAtProgress,
 } from '../sketch/textStrokes';
 import {
@@ -138,7 +139,7 @@ function compileTextLineItem(
       return;
     }
 
-    const strokeFactor = Math.max(0.72, Math.min(1.35, g.segments.length / 4));
+    const strokeFactor = Math.max(0.72, Math.min(1.35, getGlyphTimingStrokeCount(ch) / 4));
     const endFactor = idx === lastNonSpaceIdx && lastNonSpaceIdx > 0 ? lastCharMult : 1;
     const charDur = Math.max(
       58,
@@ -230,6 +231,7 @@ export function compileTimeline(
       stepIndex === 0 ? Math.min(340, pacing.leadInMs) : pacing.leadInMs;
     const drawStartMs = startMs + leadInMs;
     let itemCursor = drawStartMs;
+    let playDeadlineMs = 0;
     const items: CompiledItem[] = [];
     const stepRects: Rect[] = [];
     let currentNodeId: string | undefined;
@@ -394,7 +396,10 @@ export function compileTimeline(
           if (curr.measured.type !== 'text') return;
           const m = curr.measured;
           const weight = curr.node.fontWeight ?? 400;
-          const lineFont = `${weight} ${m.fontSize}px ${boardFontFamily}`;
+          const paintSize = fitTextFontSize(
+            m.lines, `${weight} ${m.fontSize}px ${boardFontFamily}`, m.fontSize, curr.width, m.indentPx
+          );
+          const lineFont = `${weight} ${paintSize}px ${boardFontFamily}`;
           const boxLeftX = curr.cx - curr.width / 2;
           const msPerChar = m.fontSize >= 20 ? 122 : 88;
           const textColor: ChalkColor =
@@ -415,7 +420,7 @@ export function compileTimeline(
               m.align,
               lineIndent,
               lineFont,
-              m.fontSize,
+              paintSize,
               textColor,
               scene.theme,
               itemCursor,
@@ -456,12 +461,18 @@ export function compileTimeline(
             const prevSyncItems = activeNodeSyncItems;
             const nodeSyncItems: CompiledStrokeItem[] = [];
             const startItemLen = items.length;
+            let minPlayMs = 0;
             activeNodeSyncItems = nodeSyncItems;
             try {
               plugin.compile(curr, {
                 theme: scene.theme,
                 fontFamily: boardFontFamily,
                 pushStroke,
+                requestMinPlayMs(ms) {
+                  if (ms > 0 && Number.isSafeInteger(Math.ceil(ms))) {
+                    minPlayMs = Math.max(minPlayMs, Math.ceil(ms));
+                  }
+                },
                 pushTextLine: (input) => {
                   const fontSize = input.fontSize ?? 18;
                   const weight = input.fontWeight ?? 400;
@@ -495,12 +506,16 @@ export function compileTimeline(
               });
             } finally {
               activeNodeSyncItems = prevSyncItems;
-              if (nodeSyncItems.length > 0) {
+              if (items.length > startItemLen && (nodeSyncItems.length > 0 || minPlayMs > 0)) {
                 let nodeEndMs = 0;
                 for (let k = startItemLen; k < items.length; k++) {
                   if (items[k].endMs > nodeEndMs) {
                     nodeEndMs = items[k].endMs;
                   }
+                }
+                // A sibling may finish drawing later. Only the outstanding time extends the step.
+                if (minPlayMs > 0) {
+                  playDeadlineMs = Math.max(playDeadlineMs, nodeEndMs + minPlayMs);
                 }
                 for (const syncItem of nodeSyncItems) {
                   syncItem.animateStartMs = nodeEndMs;
@@ -591,7 +606,7 @@ export function compileTimeline(
     const drawEndMs =
       items.length > 0 ? items[items.length - 1].endMs : drawStartMs + 200;
     const pauseMs = step.pauseMs ?? pacing.stepPauseMs;
-    const endMs = drawEndMs + pauseMs;
+    const endMs = Math.max(drawEndMs + pauseMs, playDeadlineMs);
 
     const focusBounds =
       stepRects.length > 0 ? mergeBounds(stepRects, 24) : layout.bounds;
@@ -628,6 +643,8 @@ export function compileTimeline(
     layout,
     fullBounds: layout.bounds,
     spotlight: scene.spotlight === true,
+    spotlightFloor: layoutPlugin.spotlightFloor,
+    fadePenOnPause: scene.handStyle === 'tip-fade',
     pacing,
   };
 }

@@ -1,8 +1,9 @@
 import { deriveTeachingSteps, Point } from '../../model/scene';
-import { graphScriptCodec } from '../codecs/scriptParser';
+import { graphScriptCodec, serializeSceneToScript } from '../codecs/scriptParser';
 import { LayoutPlugin, PositionedSceneNode } from '../contracts';
 import {
   buildConnectorNode,
+  computeBounds,
   computeConnectorBowMap,
   finalizeLayout,
   indexNodesRecursively,
@@ -21,7 +22,11 @@ export const freeformLayoutPlugin: LayoutPlugin = {
   supportsGroups: false,
   textCodec: graphScriptCodec,
   deriveSteps: deriveTeachingSteps,
-  compute(scene, helpers) {
+  compute: buildFreeform(false),
+};
+
+function buildFreeform(fixed: boolean): LayoutPlugin['compute'] {
+  return (scene, helpers) => {
     const { vertices, ownerVertexIdMap, boundConnectors, unboundConnectors } =
       splitSceneNodes(scene.nodes);
 
@@ -29,7 +34,17 @@ export const freeformLayoutPlugin: LayoutPlugin = {
     const positionedVertices: PositionedSceneNode[] = [];
     const nodeMap = new Map<string, PositionedSceneNode>();
 
-    if (vertices.length > 0) {
+    // Existing scenes without authored positions should still open as a usable grid.
+    const framed = fixed && vertices.some(v => v.offset?.x || v.offset?.y);
+    if (framed) {
+      // makePositionedNode applies each node's offset once, relative to the frame centre.
+      for (const v of vertices) {
+        const placed = makePositionedNode(v, 0, 0, helpers.measureNode(v), helpers);
+        positionedNodes.push(placed);
+        positionedVertices.push(placed);
+        indexNodesRecursively([placed], nodeMap);
+      }
+    } else if (vertices.length > 0) {
       const cols =
         vertices.length <= 2
           ? vertices.length
@@ -106,6 +121,34 @@ export const freeformLayoutPlugin: LayoutPlugin = {
       positionedNodes.push(buildConnectorNode(conn, nodeMap, 0));
     }
 
-    return finalizeLayout(positionedNodes, []);
-  },
+    const result = finalizeLayout(positionedNodes, []);
+    if (framed) {
+      const portrait = scene.aspectRatio === '9:16';
+      const width = portrait ? 480 : 880;
+      const height = portrait ? 880 : 480;
+      // Imported boards have no paired layout. Keep authored coordinates and
+      // expand the view only when visible geometry leaves the nominal frame.
+      // A free group's logical box can extend far beyond its actual children.
+      const leaves = Array.from(result.nodeMap.values()).filter(n => !n.children?.length);
+      const ink = computeBounds(leaves, [], 0);
+      const halfW = Math.max(-ink.x, ink.x + ink.width);
+      const halfH = Math.max(-ink.y, ink.y + ink.height);
+      const scale = Math.max(1, halfW * 2 / width, halfH * 2 / height);
+      const w = width * scale;
+      const h = height * scale;
+      result.bounds = { x: -w / 2, y: -h / 2, width: w, height: h };
+    }
+    return result;
+  };
+}
+
+export const storyboardLayoutPlugin: LayoutPlugin = {
+  ...freeformLayoutPlugin,
+  id: 'storyboard',
+  name: 'Storyboard',
+  // Paired templates use the same node IDs across aspect ratios, including after a rename.
+  textCodec: { ...graphScriptCodec, serialize: scene => serializeSceneToScript(scene, true) },
+  compute: buildFreeform(true),
+  portraitCaptionY: 0.73,
+  spotlightFloor: 0.64,
 };

@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { AspectRatio, LessonScene, ThemeId } from '../model/scene';
 import { LessonProject } from '../model/project';
-import { getPresetProjects } from '../model/presets';
+import { studioPresets } from '../studio/storyTemplates';
 import {
   exportRegistry,
   presentationRegistry,
@@ -79,7 +79,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   const presentations = useRegistryList(presentationRegistry);
   const exporters = useRegistryList(exportRegistry);
-  const presetProjects = getPresetProjects(locale);
+  const presetProjects = studioPresets(locale, project.aspectRatio);
   const activePresetId = presetProjects.some((p) => p.id === project.id)
     ? project.id
     : 'custom';
@@ -134,7 +134,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         minHeight: 48,
         height: 'auto',
         display: 'flex',
-        flexWrap: 'wrap',
+
         alignItems: 'center',
         justifyContent: 'space-between',
         padding: '6px 14px',
@@ -165,7 +165,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </button>
 
-        <div
+        <div className="brand"
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -196,7 +196,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
           <select
-            className="studio-select"
+            className="studio-select preset-select"
             aria-label={t('topbar.templatesLabel')}
             title={t('topbar.templatesLabel')}
             value={activePresetId}
@@ -232,8 +232,8 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       {/* Center: Theme & Aspect Ratio */}
-      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-        <div className="studio-pill-group" title={t('topbar.themeGroupTitle')}>
+      <div style={{ display: 'flex', alignItems: 'center', minWidth: 0, gap: 8 }}>
+        <div className="studio-pill-group theme-group" title={t('topbar.themeGroupTitle')}>
           <span
             style={{
               display: 'inline-flex',
@@ -244,34 +244,30 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             <Palette size={13} />
           </span>
-          {presentations.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              className={`studio-pill-item ${scene.theme === p.id ? 'active' : ''}`}
-              onClick={() => onChangeTheme(p.id)}
-            >
-              {pluginName(p.id, p.name)}
-            </button>
-          ))}
+          <select className="studio-select theme-select" value={scene.theme}
+            aria-label={t('topbar.themeGroupTitle')} onChange={e => onChangeTheme(e.target.value as ThemeId)}>
+            {presentations.map(p => <option key={p.id} value={p.id}>{pluginName(p.id, p.name)}</option>)}
+          </select>
         </div>
 
         <div className="studio-pill-group" title={t('topbar.aspectGroupTitle')}>
           <button
             type="button"
             className={`studio-pill-item ${scene.aspectRatio === '16:9' ? 'active' : ''}`}
+            title={t('topbar.aspectLandscape')}
             onClick={() => onChangeAspectRatio('16:9')}
           >
             <Monitor size={13} />
-            {t('topbar.aspectLandscape')}
+            <span className="aspect-label">{t('topbar.aspectLandscape')}</span>
           </button>
           <button
             type="button"
             className={`studio-pill-item ${scene.aspectRatio === '9:16' ? 'active' : ''}`}
+            title={t('topbar.aspectPortrait')}
             onClick={() => onChangeAspectRatio('9:16')}
           >
             <Smartphone size={13} />
-            {t('topbar.aspectPortrait')}
+            <span className="aspect-label">{t('topbar.aspectPortrait')}</span>
           </button>
         </div>
       </div>

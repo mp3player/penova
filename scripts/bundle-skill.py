@@ -307,7 +307,7 @@ def process_module(mod_rel: str) -> tuple[list[str], list[str], list[str]]:
 
 
 CLI_RUNNER = """
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync, } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import process from 'node:process';
 
@@ -317,9 +317,54 @@ function printUsage(): void {
       'Usage (Self-Contained Penova Skill Runner):',
       '  node render-script.ts --spec',
       '  node render-script.ts <input.penova.md> [output-dir] [--exporter=poster-svg|svg-sequence-tar|node-mp4] [--fps=12|24] [--font-dir=<dir>] [--data-dir=<dir>]',
-      '  # On Node < 22.6 use: npx tsx render-script.ts ...',
+      '  --check    Print JSON diagnostics and duration without writing files',
+      '  --strict   Block export on parser warnings or invalid values (exit 2)',
+      '  Node 22.6–22.17: node --experimental-strip-types render-script.ts ...',
     ].join('\\n')
   );
+}
+
+// Stage every output before replacing any existing file. Keep rollback copies
+// on the same volume so individual replacements are atomic renames.
+function publishFiles(dir: string, files: Map<string, string | Uint8Array>): void {
+  const stage = mkdtempSync(join(dir, '.penova-export-'));
+  const replaced: { target: string; backup?: string }[] = [];
+  let preserve = false;
+  try {
+    const pending = Array.from(files, ([target, bytes], i) => {
+      const path = join(stage, basename(target));
+      writeFileSync(path, bytes, { flag: 'wx' });
+      let backup: string | undefined;
+      if (existsSync(target)) {
+        if (!lstatSync(target).isFile()) throw new Error('Invalid output file: ' + target);
+        backup = join(stage, String(i) + '.backup');
+        copyFileSync(target, backup);
+      }
+      return { path, target, backup };
+    });
+    for (const file of pending) {
+      renameSync(file.path, file.target);
+      replaced.push(file);
+    }
+  } catch (error) {
+    for (const { target, backup } of replaced.reverse()) {
+      try {
+        if (backup) renameSync(backup, target);
+        else unlinkSync(target);
+      } catch {
+        preserve = true;
+      }
+    }
+    if (preserve) throw new Error('Rollback incomplete. Recovery files: ' + stage, { cause: error });
+    throw error;
+  } finally {
+    if (!preserve) rmSync(stage, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+const cancellation = new AbortController();
+function cancelExport(): void {
+  cancellation.abort();
 }
 
 async function main(): Promise<void> {
@@ -361,53 +406,93 @@ async function main(): Promise<void> {
     ? Math.max(1, Number(fpsArg.slice('--fps='.length)) || defaultFps)
     : defaultFps;
 
+  if (fpsArg && (!Number.isFinite(Number(fpsArg.slice(6))) || Number(fpsArg.slice(6)) <= 0)) {
+    throw new Error('Expected a finite positive --fps value');
+  }
   const scriptText = readFileSync(resolve(inputPath), 'utf8');
+  if (!exportRegistry.get(exporterId)) throw new Error('Unknown exporter: ' + exporterId);
+  if (args.includes('--strict') || args.includes('--check')) {
+    const runtime = exporterId === 'node-mp4' ? await initNodeCanvasRuntime() : null;
+    try {
+      const parsed = parseProjectScript(scriptText);
+      const compiled = compileProjectTimeline(parsed.project);
+      const issues = parsed.diagnostics;
+      const parserWarnings = parsed.parserWarnings;
+      const fontWarnings = runtime ? fontFallbackWarnings(parsed.project.scenes, runtime.registeredFonts) : [];
+      const ok = !parserWarnings.length && !issues.some(d => d.severity === 'error');
+      const report = {
+        ok, exporterId, durationMs: compiled.totalDurationMs,
+        scenes: compiled.segments.map(seg => ({
+          title: seg.scene.title, startMs: seg.startMs, endMs: seg.endMs,
+        })),
+        parserWarnings, diagnostics: issues, fontWarnings,
+      };
+      if (args.includes('--check') || !ok) {
+        console.log(JSON.stringify(report, null, 2));
+        if (!ok) process.exitCode = 2;
+        return;
+      }
+    } finally {
+      runtime?.release();
+    }
+  }
   const stem = basename(inputPath).replace(/\\.(penova\\.md|md|txt)$/i, '');
   mkdirSync(outDir, { recursive: true });
 
+  process.on('SIGINT', cancelExport);
+  process.on('SIGTERM', cancelExport);
+  const signal = cancellation.signal;
   const poster = await exportScriptToVideo(scriptText, {
+    signal,
     exporterId: 'poster-svg',
     fps,
     onProgress: () => {},
   });
 
-  if (poster.warnings.length > 0) {
+  let lastProgress = -1;
+  const out = exporterId === 'poster-svg' ? poster : await exportScriptToVideo(scriptText, {
+      exporterId,
+      signal,
+      fps,
+      onProgress: (pct) => {
+        if (pct !== lastProgress && (pct === 100 || pct % 25 === 0)) {
+          lastProgress = pct;
+          console.log(`  [${exporterId}] ${pct}%`);
+        }
+      },
+    });
+
+  if (out.warnings.length > 0) {
     console.warn('Warnings:');
-    for (const w of poster.warnings) console.warn(`  - ${w}`);
+    for (const w of out.warnings) console.warn(`  - ${w}`);
   }
 
   const jsonPath = join(outDir, `${stem}.penova.json`);
-  writeFileSync(jsonPath, serializeProjectToJson(poster.project), 'utf8');
+  const files = new Map<string, string | Uint8Array>();
+  files.set(jsonPath, serializeProjectToJson(out.project));
 
   const posterPath = join(outDir, `${stem}.svg`);
-  writeFileSync(posterPath, await poster.blob.text(), 'utf8');
+  files.set(posterPath, await poster.blob.text());
 
   let srtPath: string | null = null;
-  if (poster.subtitlesSrt.trim()) {
+  if (out.subtitlesSrt.trim()) {
     srtPath = join(outDir, `${stem}.srt`);
-    writeFileSync(srtPath, poster.subtitlesSrt, 'utf8');
+    files.set(srtPath, out.subtitlesSrt);
   }
 
+  const outPath = exporterId === 'poster-svg' ? null : join(outDir, out.filename);
+  if (outPath) files.set(outPath, Buffer.from(await out.blob.arrayBuffer()));
+  signal.throwIfAborted();
+  publishFiles(outDir, files);
+
   console.log(
-    `Project: ${poster.project.title} (${poster.project.scenes.length} scenes)`
+    `Project: ${out.project.title} (${out.project.scenes.length} scenes)`
   );
   console.log(`  - Studio JSON: ${jsonPath}`);
   console.log(`  - Vector Poster: ${posterPath}`);
   if (srtPath) console.log(`  - Subtitles: ${srtPath}`);
 
-  if (exporterId !== 'poster-svg') {
-    const out = await exportScriptToVideo(scriptText, {
-      exporterId,
-      fps,
-      onProgress: (pct) => {
-        if (pct === 100 || pct % 25 === 0) {
-          console.log(`  [${exporterId}] ${pct}%`);
-        }
-      },
-    });
-    const outPath = join(outDir, out.filename);
-    const buf = Buffer.from(await out.blob.arrayBuffer());
-    writeFileSync(outPath, buf);
+  if (outPath) {
     console.log(
       `  - Exported (${exporterId}): ${outPath} (${out.summary ?? ''})`
     );
@@ -415,8 +500,11 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error(err);
-  process.exitCode = 1;
+  console.error(cancellation.signal.aborted ? 'Export cancelled' : err);
+  process.exitCode = cancellation.signal.aborted ? 130 : 1;
+}).finally(() => {
+  process.off('SIGINT', cancelExport);
+  process.off('SIGTERM', cancelExport);
 });
 """
 
@@ -492,7 +580,7 @@ def build_bundle() -> None:
     )
 
     OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    OUT_FILE.write_text(bundle.rstrip() + "\n", encoding="utf-8")
+    OUT_FILE.write_text(bundle.rstrip() + "\n", encoding="utf-8", newline="\n")
     print(f"Bundled {len(modules)} modules -> {OUT_FILE.relative_to(ROOT)} ({len(bundle)} bytes)")
 
 

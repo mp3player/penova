@@ -61,6 +61,7 @@ describe('pluginRegistry & extensibility contracts', () => {
       'concept-graph',
       'document',
       'freeform',
+      'storyboard',
     ]);
 
     expect(presentationRegistry.list().map((p) => p.id)).toEqual([
@@ -80,6 +81,7 @@ describe('pluginRegistry & extensibility contracts', () => {
       'hand-chalk',
       'hand-minimal',
       'tip-only',
+      'tip-fade',
       'hidden',
     ]);
 

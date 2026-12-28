@@ -1,4 +1,5 @@
 import '../../plugins';
+import { fontFallbackWarnings } from '../render/fonts';
 import { LessonProject } from '../../model/project';
 import { LessonScene } from '../../model/scene';
 import {
@@ -20,7 +21,7 @@ import {
 } from '../render/frameSnapshot';
 import { renderProjectFrame } from '../render/projectRenderer';
 import { renderSceneFrame } from '../render/sceneRenderer';
-import { serializeSubtitlesToSrt } from '../subtitle/subtitleEngine';
+import { generateAutoSubtitles, serializeSubtitlesToSrt } from '../subtitle/subtitleEngine';
 import {
   CompiledProjectTimeline,
   compileProjectTimeline,
@@ -157,8 +158,14 @@ export async function exportProjectVideo(
     const effectiveCompiled = needsRuntime
       ? compileProjectTimeline(compiledProject.project)
       : compiledProject;
+    const timed = effectiveCompiled.project.subtitleMode === 'auto'
+      ? { ...effectiveCompiled, project: {
+          ...effectiveCompiled.project,
+          subtitles: generateAutoSubtitles(effectiveCompiled),
+        } }
+      : effectiveCompiled;
     const source = createProjectFrameSource(
-      effectiveCompiled,
+      timed,
       options.fps ?? defaultFps
     );
     const plugin = exportRegistry.getOrDefault(exporterId);
@@ -199,7 +206,9 @@ export async function exportScriptToVideo(
     return {
       ...out,
       project: parsed.project,
-      warnings: parsed.warnings,
+      warnings: nodeRuntime
+        ? [...parsed.warnings, ...fontFallbackWarnings(parsed.project.scenes, nodeRuntime.registeredFonts)]
+        : parsed.warnings,
       subtitlesSrt: parsed.project.subtitles
         ? serializeSubtitlesToSrt(parsed.project.subtitles)
         : '',

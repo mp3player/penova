@@ -1,7 +1,7 @@
 // AUTO-GENERATED SELF-CONTAINED PENOVA SKILL RUNNER
 // Do not edit manually; regenerate via: npm run build:skill
 // Zero external project or npm dependencies required.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync, } from 'node:fs';
 
 import { basename, join, resolve } from 'node:path';
 import process from 'node:process';
@@ -18,7 +18,8 @@ type BuiltinLayoutMode =
   | 'mindmap'
   | 'concept-graph'
   | 'document'
-  | 'freeform';
+  | 'freeform'
+  | 'storyboard';
 
 type LayoutMode = BuiltinLayoutMode | (string & {});
 
@@ -36,6 +37,7 @@ type BuiltinHandStyle =
   | 'hand-chalk'
   | 'hand-minimal'
   | 'tip-only'
+  | 'tip-fade'
   | 'hidden';
 
 type HandStyle = BuiltinHandStyle | (string & {});
@@ -418,6 +420,8 @@ interface ComputedLayout {
 }
 
 interface SceneTextCodec {
+  /** Omit if this format has no safe way to append a node to the current draft. */
+  appendNode?(text: string, scene: LessonScene, node: SceneNode): string;
   id: string;
   label: string;
   hintTitle: string;
@@ -486,6 +490,10 @@ type LayoutIconKind =
   | 'freeform';
 
 interface LayoutPlugin {
+  /** Minimum opacity of previous steps while spotlight is active. */
+  spotlightFloor?: number;
+  /** Normalized vertical centre of portrait captions. Omit to keep the standard placement. */
+  portraitCaptionY?: number;
   id: string;
   name: string;
   category: 'basic' | 'diagram';
@@ -726,6 +734,7 @@ interface EvaluatedPenSnapshot {
 }
 
 interface EvaluatedSceneSnapshot {
+  portraitCaptionY?: number;
   kind: 'scene';
   sceneId: string;
   title: string;
@@ -810,6 +819,8 @@ interface SceneNodeTextLineInput {
 }
 
 interface SceneNodeCompileHelpers {
+  /** Minimum time after this node's final item. Overlaps sibling drawing and step pause. */
+  requestMinPlayMs?(ms: number): void;
   theme: ThemeId;
   fontFamily: string;
   pushStroke(
@@ -821,7 +832,15 @@ interface SceneNodeCompileHelpers {
   pushTextLine(input: SceneNodeTextLineInput): void;
 }
 
+interface PropIssue {
+  key: string;
+  severity: 'warning' | 'error';
+  message: string;
+}
+
 interface SceneNodePlugin {
+  validateProps?(node: CustomSceneNode): PropIssue[];
+  usage?: string;
   id: string;
   name: string;
   defaultName?: string;
@@ -829,6 +848,11 @@ interface SceneNodePlugin {
   defaultProps?: Record<string, string | number | boolean>;
   snippet?: string;
   propFields?: readonly PropFieldDescriptor[];
+  /** Canonical string field containing the visible text, independent of the outline name. */
+  primaryTextKey?: string;
+  /** Display fallback for imported nodes without an explicit primary field. */
+  primaryTextFallback?(node: CustomSceneNode): string;
+  advancedKeys?: readonly string[];
   isOverlay?: boolean;
   compose?(node: CustomSceneNode): SceneNode;
   measure?(
@@ -1178,6 +1202,7 @@ interface NodeCanvasInitOptions {
 
 interface NodeCanvasRuntimeHandle {
   createCanvas: (width: number, height: number) => HTMLCanvasElement;
+  registeredFonts: ReadonlySet<string>;
   release: () => void;
 }
 
@@ -1194,7 +1219,9 @@ interface NodeReadableLike {
 }
 
 interface NodeWritableLike {
-  write(chunk: Uint8Array): boolean;
+  write(chunk: Uint8Array, callback: (error?: Error | null) => void): boolean;
+  on(event: 'error', fn: (error: Error) => void): void;
+  destroy(): void;
   end(): void;
 }
 
@@ -1247,6 +1274,7 @@ interface LessonProject {
   scenes: LessonScene[];
   subtitles?: SubtitleCue[];
   showSubtitles?: boolean;
+  subtitleMode?: 'auto' | 'custom' | 'off';
 }
 
 // --- Types: src/engine/layout/textMeasure.ts ---
@@ -1361,7 +1389,9 @@ interface CompiledTimeline {
   layout: ComputedLayout;
   fullBounds: Rect;
   spotlight?: boolean;
+  spotlightFloor?: number;
   pacing?: ScenePacingConfig;
+  fadePenOnPause?: boolean;
 }
 
 interface PenState {
@@ -1440,6 +1470,17 @@ interface ParseProjectScriptResult {
   project: LessonProject;
   warnings: string[];
   autoSubtitles: boolean;
+  diagnostics: ScriptDiagnostic[];
+  parserWarnings: string[];
+}
+
+interface ScriptDiagnostic {
+  scene: number;
+  nodeId: string;
+  kind: string;
+  key: string;
+  severity: 'warning' | 'error';
+  message: string;
 }
 
 interface RawSceneSection {
@@ -1934,7 +1975,7 @@ const { isCustomSceneNode, resolveCustomNodeKind, cloneSceneNode, findNodeById, 
 })();
 
 // --- Module: src/sdk/propSchema.ts ---
-const { prop, defineProps } = (() => {
+const { prop, readPropBySchema, defineProps } = (() => {
   const prop = {
     string<
       const O extends Omit<PropBuilderConfig<'string', string>, 'type'> = Record<string, never>,
@@ -2149,7 +2190,7 @@ const { prop, defineProps } = (() => {
   ): PropFieldDescriptor[] {
     return fields.filter((field) => isFieldVisible(field, values));
   }
-  return { prop, defineProps };
+  return { prop, readPropBySchema, defineProps };
 })();
 
 // --- Module: src/sdk/random.ts ---
@@ -4325,6 +4366,8 @@ const { iconNodePlugin, sketchNodePlugin } = (() => {
     snippet:
       '[node:sketch] Art {color: pink, icon: rocket, caption: "Hand-Drawn"}',
     propFields: sketchProps.fields,
+    primaryTextKey: 'caption',
+    primaryTextFallback: () => '',
     measure(node, ctx) {
       const explicitW = sketchProps.readField(node.props, 'width');
       const explicitH = sketchProps.readField(node.props, 'height');
@@ -4512,6 +4555,9 @@ const { codeNodePlugin } = (() => {
     snippet:
       '[node:code] Snippet {color: cyan, title: "demo.ts", lines: "const x = 1;\\nrender(x);"}',
     propFields: codeProps.fields,
+    primaryTextKey: 'title',
+    primaryTextFallback: node => node.name || 'script.penova.md',
+    advancedKeys: ['width'],
     measure(node, ctx) {
       const lines = parseCodeLines(node);
       const title =
@@ -4699,6 +4745,7 @@ const { chartNodePlugin } = (() => {
   const chartProps = defineProps({
     title: prop.string({ default: 'Growth', description: 'Chart title' }),
     values: prop.string({
+      when: v => !String(v.frames ?? '').trim(),
       default: '22,48,76,100',
       description: 'Comma-separated bar values',
     }),
@@ -4719,6 +4766,7 @@ const { chartNodePlugin } = (() => {
         'Optional pipe-separated data snapshots for post-draw bar animation, e.g. "20,45,75,100 | 60,85,40,90"',
     }),
     speed: prop.number({
+      when: v => String(v.frames ?? '').includes('|'),
       default: 1.0,
       min: 0,
       max: 6,
@@ -4801,6 +4849,9 @@ const { chartNodePlugin } = (() => {
     snippet:
       '[node:chart] Speed {color: orange, title: "Growth", values: "20,45,75,100", labels: "Q1,Q2,Q3,Q4", highlight: 3}',
     propFields: chartProps.fields,
+    primaryTextKey: 'title',
+    primaryTextFallback: node => node.name || 'Metrics',
+    advancedKeys: ['width', 'height'],
     measure(node, ctx) {
       const explicitW = chartProps.readField(node.props, 'width');
       const explicitH = chartProps.readField(node.props, 'height');
@@ -5196,6 +5247,75 @@ const { chartNodePlugin } = (() => {
     },
   };
   return { chartNodePlugin };
+})();
+
+// --- Module: src/plugins/nodes/orbitNodePlugin.ts ---
+const { orbitNodePlugin } = (() => {
+  const orbitProps = defineProps({
+    durationMs: prop.number({
+      default: 3200, min: 0, max: 12000, step: 100,
+      description: 'Milliseconds for one clockwise revolution after drawing. Zero holds the initial view.',
+    }),
+    waitForEnd: prop.boolean({
+      default: false,
+      when: v => Number(v.durationMs) > 0,
+      description: 'Wait for the full turn before the next step or outro. Overlaps pause.',
+    }),
+    radius: prop.number({
+      default: 108, min: 40, max: 160, step: 2,
+      description: 'Radius in board units',
+    }),
+  });
+  const turn = 2 * Math.PI;
+  const margin = 12;
+  function circle(center: Point, radius: number, samples: number): Point[] {
+    return Array.from({ length: samples + 1 }, (_, i) => ({
+      x: center.x + radius * Math.cos(turn * i / samples),
+      y: center.y + radius * Math.sin(turn * i / samples),
+    }));
+  }
+  const orbitNodePlugin: SceneNodePlugin = {
+    id: 'orbit',
+    name: 'One revolution',
+    defaultName: 'Orbit',
+    defaultColor: 'yellow',
+    // Existing projects omit the flag. Only newly inserted nodes opt in automatically.
+    defaultProps: { ...orbitProps.defaults, waitForEnd: true },
+    propFields: orbitProps.fields,
+    snippet: '[node:orbit] Orbit {durationMs: 3200, waitForEnd: true, color: yellow}',
+    usage: 'The radius and point start together when this node finishes drawing. Use waitForEnd: true to reserve one turn automatically. Omit it for legacy timing. The final pose holds.',
+    measure(node) {
+      const side = 2 * (orbitProps.resolve(node.props).radius + margin);
+      return { width: side, height: side };
+    },
+    clipRay(p, toward, extra) {
+      return clipRayToRect(p.cx, p.cy, p.width, p.height, toward, extra);
+    },
+    compile(p, { pushStroke, requestMinPlayMs }) {
+      if (!isCustomSceneNode(p.node)) return;
+      const { radius, durationMs, waitForEnd } = orbitProps.resolve(p.node.props);
+      if (waitForEnd && durationMs > 0) requestMinPlayMs?.(durationMs);
+      const center = { x: p.cx, y: p.cy };
+      const color = p.node.color;
+      // Both curves sample the same local clock. No accumulated phase or frame history.
+      const endpoint = (ms: number): Point => {
+        const angle = ms > 0 && ms < durationMs ? turn * ms / durationMs : 0;
+        return { x: center.x + radius * Math.cos(angle), y: center.y + radius * Math.sin(angle) };
+      };
+      const arm = (ms: number) => buildStrokePath(p.id + '-radius', [center, endpoint(ms)],
+        { color, width: 3.5 });
+      const point = (ms: number) => buildStrokePath(p.id + '-point', circle(endpoint(ms), 7, 24),
+        { color, width: 3, fillOpacity: 1 });
+
+      pushStroke(buildStrokePath(p.id + '-ring', circle(center, radius, 128),
+        { color: 'white', width: 2.5, opacity: 0.86, speedFactor: 1.45 }), 50);
+      pushStroke(buildStrokePath(p.id + '-center', circle(center, 3, 16),
+        { color: 'white', width: 2, fillOpacity: 1 }), 30);
+      pushStroke(arm(0), 30, durationMs ? arm : undefined, { sync: 'node' });
+      pushStroke(point(0), 30, durationMs ? point : undefined, { sync: 'node' });
+    },
+  };
+  return { orbitNodePlugin };
 })();
 
 // --- Module: src/sdk/mathExpr.ts ---
@@ -5595,24 +5715,38 @@ const { compileMathExpr } = (() => {
 // --- Module: src/plugins/nodes/waveNodePlugin.ts ---
 const { waveNodePlugin } = (() => {
   const WAVE_TYPES = ['sine', 'square', 'fourier', 'audio', 'ecg'] as const;
+  // Existing scripts infer the source. An explicit choice can keep other sources for later.
+  function waveSource(v: Record<string, unknown>) {
+    if (v.source === 'preset' || v.source === 'formula' || v.source === 'data') return v.source;
+    if (String(v.fn ?? '').trim()) return 'formula';
+    return String(v.values ?? '').trim() ? 'data' : 'preset';
+  }
   const waveProps = defineProps({
     title: prop.string({ default: 'Waveform', description: 'Waveform plot title' }),
+    source: prop.enum(['auto', 'preset', 'formula', 'data'], {
+      default: 'auto',
+      description: 'Choose a source or infer it from fn, values, then type. Other inputs are kept.',
+    }),
     type: prop.enum(WAVE_TYPES, {
+      when: v => waveSource(v) === 'preset',
       default: 'sine',
       aliases: ['preset', 'mode'],
       description: 'Preset wave generator (sine, square, fourier, audio, ecg)',
     }),
     fn: prop.string({
+      when: v => waveSource(v) === 'formula',
       default: '',
       aliases: ['expr', 'formula'],
       description: 'Math formula f(x, t), e.g. "sum(k, 1, 5, sin((2*k-1)*(x - 2*t)) / (2*k-1))"',
     }),
     values: prop.string({
+      when: v => waveSource(v) === 'data',
       default: '',
       aliases: ['data', 'series'],
       description: 'Comma-separated data points for scrolling real-data waveform',
     }),
     domain: prop.string({
+      when: v => waveSource(v) === 'formula',
       default: '0..6.283',
       description: 'Domain range "min..max" for x when fn is specified',
     }),
@@ -5621,6 +5755,7 @@ const { waveNodePlugin } = (() => {
       description: 'Optional fixed vertical range "min..max"',
     }),
     freq: prop.number({
+      when: v => waveSource(v) === 'preset',
       default: 2,
       min: 0.25,
       max: 12,
@@ -5628,6 +5763,7 @@ const { waveNodePlugin } = (() => {
       description: 'Preset wave spatial cycles across plot width',
     }),
     amp: prop.number({
+      when: v => waveSource(v) === 'preset',
       default: 0.8,
       min: 0.1,
       max: 1.0,
@@ -5635,6 +5771,7 @@ const { waveNodePlugin } = (() => {
       description: 'Preset amplitude ratio relative to half plot height',
     }),
     harmonics: prop.number({
+      when: v => waveSource(v) === 'preset' && v.type === 'fourier',
       default: 4,
       min: 1,
       max: 12,
@@ -5647,6 +5784,11 @@ const { waveNodePlugin } = (() => {
       max: 6,
       step: 0.1,
       description: 'Post-draw animation speed multiplier (0 = static)',
+    }),
+    minPlayMs: prop.number({
+      default: 0, min: 0, max: 60000, step: 100,
+      when: v => Number(v.speed) > 0,
+      description: 'Minimum viewing time after drawing in ms. Zero adds no wait. Does not stop the wave.',
     }),
     samples: prop.number({
       default: 56,
@@ -5683,8 +5825,10 @@ const { waveNodePlugin } = (() => {
     const title = resolved.title.trim() || node.name || 'Waveform';
     const presetType = (resolved.type ?? 'sine') as WavePresetType;
     const fnSource = (waveProps.readField(node.props, 'fn') ?? '').trim();
-    const compiledFn = fnSource ? compileMathExpr(fnSource) : null;
-    const dataValues = parseValuesList(waveProps.readField(node.props, 'values'));
+    const compiledFn = (resolved.source === 'auto' || resolved.source === 'formula') && fnSource
+      ? compileMathExpr(fnSource) : null;
+    const dataValues = resolved.source === 'auto' || resolved.source === 'data'
+      ? parseValuesList(resolved.values) : [];
     const domainRange = parseRangePair(resolved.domain) ?? [0, Math.PI * 2];
     const explicitYRange = parseRangePair(waveProps.readField(node.props, 'yrange'));
 
@@ -5699,6 +5843,7 @@ const { waveNodePlugin } = (() => {
       amp: resolved.amp,
       harmonics: Math.max(1, Math.round(resolved.harmonics)),
       speed: resolved.speed,
+      minPlayMs: resolved.minPlayMs,
       samples: Math.max(16, Math.round(resolved.samples)),
     };
   }
@@ -5784,10 +5929,43 @@ const { waveNodePlugin } = (() => {
     name: 'Dynamic Wave',
     defaultName: 'Waveform',
     defaultColor: 'cyan',
-    defaultProps: waveProps.defaults,
+    defaultProps: { title: waveProps.defaults.title },
     snippet:
       '[node:wave] Fourier {color: cyan, title: "Fourier Series", fn: "sum(k, 1, 5, sin((2*k-1)*(x - 2*t)) / (2*k-1))"}',
     propFields: waveProps.fields,
+    primaryTextKey: 'title',
+    advancedKeys: ['samples', 'width', 'height', 'yrange'],
+    usage: 'In auto mode, valid fn(x,t) overrides values (2+ numbers), which overrides type. ' +
+      'freq and amp affect presets only. harmonics requires type=fourier. speed=0 freezes motion. Set minPlayMs for a viewing window without stopping the wave.',
+    validateProps(node) {
+      const cfg = parseWaveConfig(node);
+      const issues: PropIssue[] = [];
+      const explicit = (key: keyof ReturnType<typeof waveProps.resolve>) =>
+        waveProps.readField(node.props, key) !== undefined;
+      const sourceMode = waveProps.resolve(node.props).source;
+      if ((sourceMode === 'formula' || (sourceMode === 'auto' && explicit('fn'))) && !cfg.compiledFn) {
+        issues.push({ key: 'fn', severity: 'error', message: 'Invalid formula. Use e.g. sin(x-t). The curve would fall back to data or a preset.' });
+      }
+      if (sourceMode !== 'auto') {
+        if (sourceMode === 'data' && cfg.dataValues.length < 2) {
+          issues.push({ key: 'values', severity: 'error', message: 'Supply at least two numeric samples.' });
+        }
+        return issues;
+      }
+      if (cfg.compiledFn || cfg.dataValues.length >= 2) {
+        const source = cfg.compiledFn ? 'fn' : 'values';
+        for (const key of ['type', 'amp', 'freq', 'harmonics', 'values'] as const) {
+          if (key === 'values' && !cfg.compiledFn) continue;
+          if (explicit(key)) issues.push({ key, severity: 'warning', message: `Ignored while ${source} is active. Remove the unused field.` });
+        }
+      } else {
+        if (explicit('values')) issues.push({ key: 'values', severity: 'error', message: 'Supply at least two numeric samples or omit values to use a preset.' });
+        if (explicit('harmonics') && cfg.presetType !== 'fourier') {
+          issues.push({ key: 'harmonics', severity: 'warning', message: 'Ignored unless type=fourier.' });
+        }
+      }
+      return issues;
+    },
     measure(node, ctx) {
       const explicitW = waveProps.readField(node.props, 'width');
       const explicitH = waveProps.readField(node.props, 'height');
@@ -6044,6 +6222,7 @@ const { waveNodePlugin } = (() => {
         });
       };
 
+      if (cfg.speed > 0 && cfg.minPlayMs > 0) helpers.requestMinPlayMs?.(cfg.minPlayMs);
       helpers.pushStroke(
         buildWaveStroke(0),
         28,
@@ -6120,6 +6299,8 @@ const { annotateNodePlugin } = (() => {
     snippet:
       '[node:annotate] Mark {style: circle, target: TargetNode, label: "Key!", color: pink}',
     propFields: annotateProps.fields,
+    primaryTextKey: 'label',
+    advancedKeys: ['pad'],
     measure(node, ctx) {
       const label = (annotateProps.readField(node.props, 'label') ?? '').trim();
       const pad = annotateProps.readField(node.props, 'pad') ?? 12;
@@ -7232,12 +7413,14 @@ const { stripMarkdownFence, splitMetaPairs, unquoteMetaString, formatMetaString,
   function formatMetaString(raw: string): string {
     const trimmed = raw.trim();
     const needsQuoting =
+      raw !== trimmed ||
       /[\r\n,，;；:{}"'\\]/.test(trimmed) ||
+      trimmed === '' ||
       trimmed === 'true' ||
       trimmed === 'false' ||
       (trimmed !== '' && !Number.isNaN(Number(trimmed)));
     if (needsQuoting) {
-      const escaped = trimmed
+      const escaped = raw
         .replace(/\\/g, '\\\\')
         .replace(/"/g, '\\"')
         .replace(/\r?\n/g, '\\n');
@@ -7782,7 +7965,7 @@ const { isMermaidScript, parseMermaidToScene } = (() => {
 })();
 
 // --- Module: src/plugins/codecs/scriptParser.ts ---
-const { parseScriptToScene, serializeNodeLines, serializeConnectorLines, graphScriptCodec } = (() => {
+const { parseScriptToScene, collectNodeReferences, appendGraphNode, serializeNodeLines, serializeConnectorLines, serializeSceneToScript, graphScriptCodec } = (() => {
   const VALID_ROLES = new Set<CardRole>([
     'root',
     'step',
@@ -8378,7 +8561,7 @@ const { parseScriptToScene, serializeNodeLines, serializeConnectorLines, graphSc
       let customKind: string | undefined;
 
       const kindMatch = body.match(
-        /^\[([a-zA-Z0-9_:-]+?)(?:#([a-zA-Z0-9_:-]+))?\]\s*(.+)$/
+        /^\[([a-zA-Z0-9_:-]+?)(?:#([a-zA-Z0-9_:\u4e00-\u9fa5-]+))?\]\s*(.+)$/
       );
       if (kindMatch) {
         const rawTag = kindMatch[1];
@@ -8810,6 +8993,44 @@ const { parseScriptToScene, serializeNodeLines, serializeConnectorLines, graphSc
 
     return true;
   }
+  // Fields that store IDs must keep their target IDs even when labels are unique.
+  function collectNodeReferences(nodes: SceneNode[]): Set<string> {
+    const ids = new Set<string>();
+    function visit(node: SceneNode) {
+      if (node.type === 'group') node.children.forEach(visit);
+      if (!isCustomSceneNode(node)) return;
+      const plugin = sceneNodeRegistry.get(resolveCustomNodeKind(node));
+      for (const field of plugin?.propFields ?? []) {
+        if (field.format !== 'node-ref') continue;
+        for (const key of [field.key, ...(field.aliases ?? [])]) {
+          const value = node.props?.[key];
+          if (typeof value === 'string' && value) ids.add(value.replace(/^#/, ''));
+        }
+      }
+    }
+    nodes.forEach(visit);
+    return ids;
+  }
+  function appendGraphNode(this: SceneTextCodec, text: string, scene: LessonScene, node: SceneNode): string {
+    // Generated scripts omit unreferenced IDs. Re-emit them when a new reference needs one.
+    const prefix = text.trimEnd();
+    const references = node.type === 'connector' || collectNodeReferences([node]).size > 0;
+    if (isMermaidScript(text) || (references && prefix === this.serialize(scene).trimEnd())) {
+      return this.serialize({ ...scene, nodes: [...scene.nodes, node] });
+    }
+    const lines: string[] = [];
+    if (node.type === 'connector') {
+      const ref = (id?: string) => {
+        const target = scene.nodes.find(n => n.id === id);
+        return target && !prefix.includes(`#${id}]`) ? getTopLevelDisplayLabel(target) : `#${id}`;
+      };
+      lines.push(`${ref(node.fromId)} -> ${ref(node.toId)}`);
+    } else {
+      serializeNodeLines(node, 0, lines, new Map(), new Map(), [],
+        new Map(), new Set(), new Set([node.id]));
+    }
+    return [prefix, lines.join('\n')].filter(Boolean).join('\n\n');
+  }
   function serializeNodeLines(
     node: SceneNode,
     indentLevel: number,
@@ -8818,7 +9039,8 @@ const { parseScriptToScene, serializeNodeLines, serializeConnectorLines, graphSc
     idToColor: Map<string, ChalkColor>,
     connectors: ConnectorSceneNode[],
     labelCounts: Map<string, number>,
-    referencedIds: Set<string> = new Set<string>()
+    referencedIds: Set<string> = new Set<string>(),
+    pinnedIds: Set<string> = new Set<string>()
   ): void {
     if (node.type === 'connector') {
       connectors.push(node);
@@ -8830,7 +9052,7 @@ const { parseScriptToScene, serializeNodeLines, serializeConnectorLines, graphSc
     if (isCustomSceneNode(node)) {
       const kind = resolveCustomNodeKind(node);
       const singleLineName = escapeInlineText(node.name);
-      const disambiguate =
+      const disambiguate = pinnedIds.has(node.id) ||
         (indentLevel === 0 &&
           ((labelCounts.get(singleLineName) ?? 0) > 1 ||
             (referencedIds.has(node.id) &&
@@ -8864,7 +9086,7 @@ const { parseScriptToScene, serializeNodeLines, serializeConnectorLines, graphSc
 
     if (node.type === 'text') {
       const singleLineText = escapeInlineText(node.text);
-      const disambiguate =
+      const disambiguate = pinnedIds.has(node.id) ||
         (indentLevel === 0 &&
           ((labelCounts.get(singleLineText) ?? 0) > 1 ||
             (referencedIds.has(node.id) &&
@@ -8904,7 +9126,7 @@ const { parseScriptToScene, serializeNodeLines, serializeConnectorLines, graphSc
 
     if (node.type === 'shape') {
       const singleLineName = escapeInlineText(node.name);
-      const disambiguate =
+      const disambiguate = pinnedIds.has(node.id) ||
         (indentLevel === 0 &&
           ((labelCounts.get(singleLineName) ?? 0) > 1 ||
             (referencedIds.has(node.id) &&
@@ -8946,7 +9168,7 @@ const { parseScriptToScene, serializeNodeLines, serializeConnectorLines, graphSc
     if (indentLevel === 0 && isStandardCardGroup(node)) {
       const summary = getCardSummary(node);
       const singleLineLabel = escapeInlineText(summary.label);
-      const disambiguate =
+      const disambiguate = pinnedIds.has(node.id) ||
         (labelCounts.get(singleLineLabel) ?? 0) > 1 ||
         (referencedIds.has(node.id) &&
           hasAmbiguousConnectorChars(singleLineLabel));
@@ -8977,7 +9199,7 @@ const { parseScriptToScene, serializeNodeLines, serializeConnectorLines, graphSc
     }
 
     const groupName = escapeInlineText(node.name);
-    const disambiguate =
+    const disambiguate = pinnedIds.has(node.id) ||
       (indentLevel === 0 &&
         ((labelCounts.get(groupName) ?? 0) > 1 ||
           (referencedIds.has(node.id) &&
@@ -9014,7 +9236,8 @@ const { parseScriptToScene, serializeNodeLines, serializeConnectorLines, graphSc
         idToColor,
         connectors,
         labelCounts,
-        referencedIds
+        referencedIds,
+        pinnedIds
       );
     }
   }
@@ -9060,13 +9283,21 @@ const { parseScriptToScene, serializeNodeLines, serializeConnectorLines, graphSc
     }
     return lines;
   }
-  function serializeSceneToScript(scene: LessonScene): string {
+  function serializeSceneToScript(scene: LessonScene, preserveIds = false): string {
     const lines: string[] = [];
     lines.push(`# ${scene.title}`);
     lines.push('');
 
     const labelCounts = new Map<string, number>();
     const referencedIds = new Set<string>();
+    const pinnedIds = collectNodeReferences(scene.nodes);
+    if (preserveIds) {
+      const pin = (node: SceneNode) => {
+        pinnedIds.add(node.id);
+        if (node.type === 'group') node.children.forEach(pin);
+      };
+      scene.nodes.forEach(pin);
+    }
     for (const node of scene.nodes) {
       if (node.type === 'connector') {
         if (node.fromId) referencedIds.add(node.fromId);
@@ -9090,7 +9321,8 @@ const { parseScriptToScene, serializeNodeLines, serializeConnectorLines, graphSc
         idToColor,
         connectors,
         labelCounts,
-        referencedIds
+        referencedIds,
+        pinnedIds
       );
     }
 
@@ -9104,6 +9336,7 @@ const { parseScriptToScene, serializeNodeLines, serializeConnectorLines, graphSc
   }
   const graphScriptCodec: SceneTextCodec = {
     id: 'graph-dsl',
+    appendNode: appendGraphNode,
     label: 'Graph Script',
     hintTitle: 'Quick Graph Script (Live Two-Way Sync)',
     hintLines: [
@@ -9132,11 +9365,11 @@ const { parseScriptToScene, serializeNodeLines, serializeConnectorLines, graphSc
     parse: parseScriptToScene,
     serialize: serializeSceneToScript,
   };
-  return { parseScriptToScene, serializeNodeLines, serializeConnectorLines, graphScriptCodec };
+  return { parseScriptToScene, collectNodeReferences, appendGraphNode, serializeNodeLines, serializeConnectorLines, serializeSceneToScript, graphScriptCodec };
 })();
 
 // --- Module: src/plugins/layouts/shared.ts ---
-const { isOverlaySceneNode, splitSceneNodes, makePositionedNode, clipPointToNodeBorder, sampleCubicBezier, createPositionedConnectorFromPoints, buildConnectorNode, computeConnectorBowMap, indexNodesRecursively, finalizeLayout, pointHitsAnyObstacle, countPolylineCollisions, collectObstaclesForConnector, routeObstacleAwareConnector } = (() => {
+const { isOverlaySceneNode, splitSceneNodes, makePositionedNode, clipPointToNodeBorder, sampleCubicBezier, createPositionedConnectorFromPoints, buildConnectorNode, computeConnectorBowMap, computeBounds, indexNodesRecursively, finalizeLayout, pointHitsAnyObstacle, countPolylineCollisions, collectObstaclesForConnector, routeObstacleAwareConnector } = (() => {
   function isOverlaySceneNode(node: SceneNode): boolean {
     if (!isCustomSceneNode(node)) return false;
     return Boolean(sceneNodeRegistry.get(resolveCustomNodeKind(node))?.isOverlay);
@@ -9482,7 +9715,8 @@ const { isOverlaySceneNode, splitSceneNodes, makePositionedNode, clipPointToNode
   }
   function computeBounds(
     nodes: PositionedSceneNode[],
-    zones: GroupBox[]
+    zones: GroupBox[],
+    margin = 48
   ): Rect {
     if (nodes.length === 0 && zones.length === 0) {
       return { x: -400, y: -225, width: 800, height: 450 };
@@ -9529,7 +9763,6 @@ const { isOverlaySceneNode, splitSceneNodes, makePositionedNode, clipPointToNode
       return { x: -400, y: -225, width: 800, height: 450 };
     }
 
-    const margin = 48;
     return {
       x: minX - margin,
       y: minY - margin,
@@ -10165,7 +10398,7 @@ const { isOverlaySceneNode, splitSceneNodes, makePositionedNode, clipPointToNode
     }
     return bestNode;
   }
-  return { isOverlaySceneNode, splitSceneNodes, makePositionedNode, clipPointToNodeBorder, sampleCubicBezier, createPositionedConnectorFromPoints, buildConnectorNode, computeConnectorBowMap, indexNodesRecursively, finalizeLayout, pointHitsAnyObstacle, countPolylineCollisions, collectObstaclesForConnector, routeObstacleAwareConnector };
+  return { isOverlaySceneNode, splitSceneNodes, makePositionedNode, clipPointToNodeBorder, sampleCubicBezier, createPositionedConnectorFromPoints, buildConnectorNode, computeConnectorBowMap, computeBounds, indexNodesRecursively, finalizeLayout, pointHitsAnyObstacle, countPolylineCollisions, collectObstaclesForConnector, routeObstacleAwareConnector };
 })();
 
 // --- Module: src/plugins/layouts/dagreFlow.ts ---
@@ -11182,6 +11415,7 @@ const { documentScriptCodec } = (() => {
   }
   const documentScriptCodec: SceneTextCodec = {
     id: 'document-md',
+    appendNode: appendGraphNode,
     label: 'Document',
     hintTitle: 'Document Markdown (Letter / Plain Text)',
     hintLines: [
@@ -11663,7 +11897,8 @@ const { documentScriptCodec } = (() => {
     serialize(scene) {
       const out: string[] = [`# ${scene.title}`, ''];
       const labelCounts = new Map<string, number>();
-      const referencedIds = new Set<string>();
+      const pinnedIds = collectNodeReferences(scene.nodes);
+      const referencedIds = new Set(pinnedIds);
       const idToLabel = new Map<string, string>();
       const idToColor = new Map<string, ChalkColor>();
       const connectors: ConnectorSceneNode[] = [];
@@ -11698,6 +11933,7 @@ const { documentScriptCodec } = (() => {
         }
 
         if (
+          pinnedIds.has(node.id) ||
           node.type === 'shape' ||
           node.type === 'group' ||
           isCustomSceneNode(node)
@@ -11711,7 +11947,8 @@ const { documentScriptCodec } = (() => {
             idToColor,
             connectors,
             labelCounts,
-            referencedIds
+            referencedIds,
+            pinnedIds
           );
           if (extraLines.length > 0) {
             out.push(...extraLines, '');
@@ -11782,7 +12019,8 @@ const { documentScriptCodec } = (() => {
             idToColor,
             connectors,
             labelCounts,
-            referencedIds
+            referencedIds,
+            pinnedIds
           );
           if (extraLines.length > 0) {
             out.push(...extraLines, '');
@@ -11948,7 +12186,7 @@ const { documentLayoutPlugin } = (() => {
 })();
 
 // --- Module: src/plugins/layouts/freeformLayoutPlugin.ts ---
-const { freeformLayoutPlugin } = (() => {
+const { freeformLayoutPlugin, storyboardLayoutPlugin } = (() => {
   const freeformLayoutPlugin: LayoutPlugin = {
     id: 'freeform',
     name: 'Freeform',
@@ -11959,7 +12197,10 @@ const { freeformLayoutPlugin } = (() => {
     supportsGroups: false,
     textCodec: graphScriptCodec,
     deriveSteps: deriveTeachingSteps,
-    compute(scene, helpers) {
+    compute: buildFreeform(false),
+  };
+  function buildFreeform(fixed: boolean): LayoutPlugin['compute'] {
+    return (scene, helpers) => {
       const { vertices, ownerVertexIdMap, boundConnectors, unboundConnectors } =
         splitSceneNodes(scene.nodes);
 
@@ -11967,7 +12208,17 @@ const { freeformLayoutPlugin } = (() => {
       const positionedVertices: PositionedSceneNode[] = [];
       const nodeMap = new Map<string, PositionedSceneNode>();
 
-      if (vertices.length > 0) {
+      // Existing scenes without authored positions should still open as a usable grid.
+      const framed = fixed && vertices.some(v => v.offset?.x || v.offset?.y);
+      if (framed) {
+        // makePositionedNode applies each node's offset once, relative to the frame centre.
+        for (const v of vertices) {
+          const placed = makePositionedNode(v, 0, 0, helpers.measureNode(v), helpers);
+          positionedNodes.push(placed);
+          positionedVertices.push(placed);
+          indexNodesRecursively([placed], nodeMap);
+        }
+      } else if (vertices.length > 0) {
         const cols =
           vertices.length <= 2
             ? vertices.length
@@ -12044,10 +12295,37 @@ const { freeformLayoutPlugin } = (() => {
         positionedNodes.push(buildConnectorNode(conn, nodeMap, 0));
       }
 
-      return finalizeLayout(positionedNodes, []);
-    },
+      const result = finalizeLayout(positionedNodes, []);
+      if (framed) {
+        const portrait = scene.aspectRatio === '9:16';
+        const width = portrait ? 480 : 880;
+        const height = portrait ? 880 : 480;
+        // Imported boards have no paired layout. Keep authored coordinates and
+        // expand the view only when visible geometry leaves the nominal frame.
+        // A free group's logical box can extend far beyond its actual children.
+        const leaves = Array.from(result.nodeMap.values()).filter(n => !n.children?.length);
+        const ink = computeBounds(leaves, [], 0);
+        const halfW = Math.max(-ink.x, ink.x + ink.width);
+        const halfH = Math.max(-ink.y, ink.y + ink.height);
+        const scale = Math.max(1, halfW * 2 / width, halfH * 2 / height);
+        const w = width * scale;
+        const h = height * scale;
+        result.bounds = { x: -w / 2, y: -h / 2, width: w, height: h };
+      }
+      return result;
+    };
+  }
+  const storyboardLayoutPlugin: LayoutPlugin = {
+    ...freeformLayoutPlugin,
+    id: 'storyboard',
+    name: 'Storyboard',
+    // Paired templates use the same node IDs across aspect ratios, including after a rename.
+    textCodec: { ...graphScriptCodec, serialize: scene => serializeSceneToScript(scene, true) },
+    compute: buildFreeform(true),
+    portraitCaptionY: 0.73,
+    spotlightFloor: 0.64,
   };
-  return { freeformLayoutPlugin };
+  return { freeformLayoutPlugin, storyboardLayoutPlugin };
 })();
 
 // --- Module: src/sdk/offscreenCanvas.ts ---
@@ -13019,7 +13297,7 @@ const { letterPaperPlugin } = (() => {
 })();
 
 // --- Module: src/engine/render/fonts.ts ---
-const { isVectorKaitiFont, isSceneFontPreset, resolveSceneFontFamily } = (() => {
+const { isVectorKaitiFont, isSceneFontPreset, resolveSceneFontFamily, fontFallbackWarnings } = (() => {
   const VECTOR_KAITI_FONT_TAG = 'Penova KaiTi Stroke';
   function isVectorKaitiFont(font: string): boolean {
     return font.includes(VECTOR_KAITI_FONT_TAG);
@@ -13102,7 +13380,20 @@ const { isVectorKaitiFont, isSceneFontPreset, resolveSceneFontFamily } = (() => 
     const opt = getSceneFontPresetOption(scene.font);
     return opt.fontFamily ?? fallbackThemeFont;
   }
-  return { isVectorKaitiFont, isSceneFontPreset, resolveSceneFontFamily };
+  function fontFallbackWarnings(
+    scenes: readonly Pick<LessonScene, 'font'>[],
+    available: ReadonlySet<string>
+  ): string[] {
+    return scenes.flatMap((scene, i) => {
+      const preset = getSceneFontPresetOption(scene.font);
+      const missing = preset.loadFamilies.filter(f => !available.has(f));
+      if (!missing.length) return [];
+      const fallback = preset.fontFamily?.split(',').map(s => s.trim())
+        .filter(s => !s.includes('Penova ')).join(', ');
+      return [`Scene ${i + 1}: missing ${missing.join(', ')}. System fallback chain: ${fallback}`];
+    });
+  }
+  return { isVectorKaitiFont, isSceneFontPreset, resolveSceneFontFamily, fontFallbackWarnings };
 })();
 
 // --- Module: src/plugins/glyphs/cjkStrokeData.ts ---
@@ -13183,12 +13474,13 @@ const { getCjkStrokeOutlines, computeVectorKaitiTransform, ensureCjkStrokeDataLo
         readFileSync: (p: string, enc: string) => string;
       };
       const path = (await dynamicImport('node:path')) as {
+        delimiter: string;
         join: (...parts: string[]) => string;
       };
 
       const cwd = nodeProc.cwd();
       const rawEnvDirs = nodeProc.env?.PENOVA_DATA_DIR ?? '';
-      const envDirs = rawEnvDirs ? rawEnvDirs.split(':').filter(Boolean) : [];
+      const envDirs = rawEnvDirs ? rawEnvDirs.split(path.delimiter).filter(Boolean) : [];
       const candidateDirs = [
         ...extraDataDirs,
         ...envDirs,
@@ -13366,7 +13658,7 @@ const { getCjkStrokeOutlines, computeVectorKaitiTransform, ensureCjkStrokeDataLo
 })();
 
 // --- Module: src/plugins/glyphs/strokeOrderProvider.ts ---
-const { strokeOrderGlyphProvider } = (() => {
+const { getBuiltinStrokeCount, strokeOrderGlyphProvider } = (() => {
   const STROKE_ORDER_DICT: Record<string, NormStroke[]> = {
     // Uppercase Latin A-Z
     A: [
@@ -13948,6 +14240,13 @@ const { strokeOrderGlyphProvider } = (() => {
       [[0.62, 0.2], [0.62, 0.9]],
     ],
   };
+  // Capture the built-in counts before runtime dictionaries can override rendering.
+  const timingCounts = new Map(
+    Object.entries(STROKE_ORDER_DICT).map(([char, strokes]) => [char, strokes.length] as const)
+  );
+  function getBuiltinStrokeCount(char: string): number | undefined {
+    return timingCounts.get(char);
+  }
   function registerStrokeOrderGlyphs(
     entries: Record<string, NormStroke[]>
   ): void {
@@ -14014,7 +14313,7 @@ const { strokeOrderGlyphProvider } = (() => {
       return segments.length > 0 ? segments : null;
     },
   };
-  return { strokeOrderGlyphProvider };
+  return { getBuiltinStrokeCount, strokeOrderGlyphProvider };
 })();
 
 // --- Module: src/plugins/glyphs/inkGridProvider.ts ---
@@ -14383,7 +14682,7 @@ const { minimalHandPlugin } = (() => {
 })();
 
 // --- Module: src/plugins/hands/tipOnlyHandPlugin.ts ---
-const { tipOnlyHandPlugin } = (() => {
+const { tipOnlyHandPlugin, fadingTipHandPlugin } = (() => {
   const tipOnlyHandPlugin: HandPlugin = {
     id: 'tip-only',
     name: 'Pen Only',
@@ -14413,7 +14712,12 @@ const { tipOnlyHandPlugin } = (() => {
       ctx.restore();
     },
   };
-  return { tipOnlyHandPlugin };
+  const fadingTipHandPlugin: HandPlugin = {
+    ...tipOnlyHandPlugin,
+    id: 'tip-fade',
+    name: 'Pen Only · Fade on Pauses',
+  };
+  return { tipOnlyHandPlugin, fadingTipHandPlugin };
 })();
 
 // --- Module: src/plugins/hands/hiddenHandPlugin.ts ---
@@ -14657,7 +14961,7 @@ const { staticOverviewCameraPlugin } = (() => {
     id: 'static-overview',
     name: 'Overview',
     evaluate(ctx) {
-      return fitBounds(ctx.fullBounds, ctx.viewportW, ctx.viewportH, 56, 0.22, 1.35);
+      return fitBounds(ctx.fullBounds, ctx.viewportW, ctx.viewportH, 56, 0, 1.35);
     },
   };
   return { staticOverviewCameraPlugin };
@@ -15638,6 +15942,7 @@ const { initNodeCanvasRuntime, nodeMp4ExporterPlugin } = (() => {
   }
   let activeNodeRuntimeRefs = 0;
   let cachedCanvasModule: NodeCanvasModuleLike | null = null;
+  const registeredFamilies = new Set<string>();
   const registeredFontPairs = new Set<string>();
   function isNodeRuntimeEnvironment(): boolean {
     const proc = getNodeProcess();
@@ -15669,13 +15974,14 @@ const { initNodeCanvasRuntime, nodeMp4ExporterPlugin } = (() => {
       existsSync: (p: string) => boolean;
     };
     const path = (await dynamicImport('node:path')) as {
+      delimiter: string;
       join: (...parts: string[]) => string;
     };
 
     const nodeProc = getNodeProcess();
     const cwd = nodeProc?.cwd() ?? '/';
     const rawEnvMods = nodeProc?.env?.PENOVA_NODE_MODULES ?? '';
-    const envModules = rawEnvMods ? rawEnvMods.split(':').filter(Boolean) : [];
+    const envModules = rawEnvMods ? rawEnvMods.split(path.delimiter).filter(Boolean) : [];
     const candidateDirs = [
       ...extraModulePaths,
       ...envModules,
@@ -15713,13 +16019,14 @@ const { initNodeCanvasRuntime, nodeMp4ExporterPlugin } = (() => {
       existsSync: (p: string) => boolean;
     };
     const path = (await dynamicImport('node:path')) as {
+      delimiter: string;
       join: (...parts: string[]) => string;
     };
 
     const nodeProc = getNodeProcess();
     const cwd = nodeProc?.cwd() ?? '/';
     const rawEnvFontDirs = nodeProc?.env?.PENOVA_FONT_DIR ?? '';
-    const envDirs = rawEnvFontDirs ? rawEnvFontDirs.split(':').filter(Boolean) : [];
+    const envDirs = rawEnvFontDirs ? rawEnvFontDirs.split(path.delimiter).filter(Boolean) : [];
     const fontDirs = [
       ...extraFontDirs,
       ...envDirs,
@@ -15743,8 +16050,14 @@ const { initNodeCanvasRuntime, nodeMp4ExporterPlugin } = (() => {
       for (const alias of spec.aliases) {
         const regKey = `${foundPath}=>${alias}`;
         if (registeredFontPairs.has(regKey)) continue;
-        registeredFontPairs.add(regKey);
-        canvasMod.GlobalFonts.registerFromPath(foundPath, alias);
+        try {
+          if (canvasMod.GlobalFonts.registerFromPath(foundPath, alias)) {
+            registeredFontPairs.add(regKey);
+            registeredFamilies.add(alias);
+          }
+        } catch {
+          // An invalid optional font is reported with the affected scene.
+        }
       }
     }
   }
@@ -15771,6 +16084,7 @@ const { initNodeCanvasRuntime, nodeMp4ExporterPlugin } = (() => {
 
     let released = false;
     return {
+      registeredFonts: registeredFamilies,
       createCanvas: (width, height) => canvasMod.createCanvas(width, height),
       release: () => {
         if (released) return;
@@ -15833,10 +16147,6 @@ const { initNodeCanvasRuntime, nodeMp4ExporterPlugin } = (() => {
             opts: { stdio: ['pipe', 'ignore', 'pipe'] }
           ) => NodeChildProcessLike;
         };
-        const eventsMod = (await dynamicImport('node:events')) as {
-          once: (emitter: unknown, ev: string) => Promise<unknown[]>;
-        };
-
         const width = Math.max(2, Math.round(source.width));
         const height = Math.max(2, Math.round(source.height));
         const exportFps = Math.max(1, Math.round(source.fps || NODE_MP4_DEFAULT_FPS));
@@ -15892,10 +16202,17 @@ const { initNodeCanvasRuntime, nodeMp4ExporterPlugin } = (() => {
           procError =
             err instanceof Error ? err : new Error(`FFmpeg error: ${String(err)}`);
         });
-        proc.once('close', () => {
-          procClosed = true;
+        // Spawn failures emit error before close. Always reap the child, including
+        // when a broken pipe or a renderer exception interrupts the frame loop.
+        proc.stdin.on('error', (err) => {
+          procError ??= err;
         });
-        const exitPromise = eventsMod.once(proc, 'close');
+        const exitPromise = new Promise<unknown>((resolve) => {
+          proc.once('close', (code) => {
+            procClosed = true;
+            resolve(code);
+          });
+        });
 
         const onAbort = () => {
           try {
@@ -15906,14 +16223,15 @@ const { initNodeCanvasRuntime, nodeMp4ExporterPlugin } = (() => {
         };
         options.signal?.addEventListener('abort', onAbort, { once: true });
 
-        const canvas = runtime.createCanvas(width, height);
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          throw new Error('Failed to create Node 2D canvas rendering context');
-        }
-
-        options.onProgress(0);
         try {
+          throwIfAborted(options.signal);
+          const canvas = runtime.createCanvas(width, height);
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            throw new Error('Failed to create Node 2D canvas rendering context');
+          }
+
+          options.onProgress(0);
           for (let i = 0; i <= totalFrames; i++) {
             throwIfAborted(options.signal);
             if (procError) throw procError;
@@ -15931,9 +16249,10 @@ const { initNodeCanvasRuntime, nodeMp4ExporterPlugin } = (() => {
               imgData.data.byteLength
             );
 
-            if (!proc.stdin.write(frameSlice)) {
-              await eventsMod.once(proc.stdin, 'drain');
-            }
+            // A killed pipe can close without a drain event.
+            await new Promise<void>((resolve, reject) => {
+              proc.stdin.write(frameSlice, (err) => err ? reject(err) : resolve());
+            });
 
             options.onProgress(
               Math.min(95, Math.round((i / Math.max(1, totalFrames)) * 95))
@@ -15944,7 +16263,7 @@ const { initNodeCanvasRuntime, nodeMp4ExporterPlugin } = (() => {
           }
 
           proc.stdin.end();
-          const [code] = await exitPromise;
+          const code = await exitPromise;
           if (procError) throw procError;
           if (code !== 0) {
             const errText = new TextDecoder()
@@ -15954,12 +16273,21 @@ const { initNodeCanvasRuntime, nodeMp4ExporterPlugin } = (() => {
               `FFmpeg exited with code ${String(code)}${errText ? `: ${errText}` : ''}`
             );
           }
+        } catch (error) {
+          throwIfAborted(options.signal);
+          throw procError ?? error;
         } finally {
           options.signal?.removeEventListener('abort', onAbort);
+          if (!procClosed) {
+            proc.stdin.destroy();
+            onAbort();
+            await exitPromise;
+          }
         }
 
         throwIfAborted(options.signal);
         const mp4Bytes = await fs.promises.readFile(tmpMp4);
+        throwIfAborted(options.signal);
         options.onProgress(100);
 
         const frameCount = totalFrames + 1;
@@ -15982,8 +16310,8 @@ const { initNodeCanvasRuntime, nodeMp4ExporterPlugin } = (() => {
               };
             };
             await fs.promises.rm(tmpDir, { recursive: true, force: true });
-          } catch {
-            // Ignore temp cleanup failure
+          } catch (error) {
+            console.warn('Unable to remove temporary MP4 directory:', tmpDir, error);
           }
         }
         runtime.release();
@@ -16150,6 +16478,7 @@ const { initNodeCanvasRuntime, nodeMp4ExporterPlugin } = (() => {
     sceneNodeRegistry.register(codeNodePlugin, { override: true });
     sceneNodeRegistry.register(chartNodePlugin, { override: true });
     sceneNodeRegistry.register(waveNodePlugin, { override: true });
+    sceneNodeRegistry.register(orbitNodePlugin, { override: true });
     sceneNodeRegistry.register(annotateNodePlugin, { override: true });
 
     // Register layouts
@@ -16159,6 +16488,7 @@ const { initNodeCanvasRuntime, nodeMp4ExporterPlugin } = (() => {
     layoutRegistry.register(conceptGraphPlugin, { override: true });
     layoutRegistry.register(documentLayoutPlugin, { override: true });
     layoutRegistry.register(freeformLayoutPlugin, { override: true });
+    layoutRegistry.register(storyboardLayoutPlugin, { override: true });
 
     // Register presentations
     presentationRegistry.register(chalkboardPlugin, { override: true });
@@ -16175,6 +16505,7 @@ const { initNodeCanvasRuntime, nodeMp4ExporterPlugin } = (() => {
     handRegistry.register(illustratedHandPlugin, { override: true });
     handRegistry.register(minimalHandPlugin, { override: true });
     handRegistry.register(tipOnlyHandPlugin, { override: true });
+    handRegistry.register(fadingTipHandPlugin, { override: true });
     handRegistry.register(hiddenHandPlugin, { override: true });
 
     // Register cameras
@@ -16287,7 +16618,7 @@ const { createProjectFromScene, cloneProject } = (() => {
 })();
 
 // --- Module: src/engine/layout/textMeasure.ts ---
-const { isMonospaceFont, estimateCharAdvanceWidth, defaultMeasureText, wrapText, measureSceneNode, positionGroupChildren } = (() => {
+const { isMonospaceFont, estimateCharAdvanceWidth, defaultMeasureText, fitTextFontSize, wrapText, measureSceneNode, positionGroupChildren } = (() => {
   const BOARD_FONT_FAMILY =
     "'Segoe Print', 'KaiTi', 'STKaiti', 'LXGW WenKai', 'Microsoft YaHei', cursive";
   let cachedMeasureCtx: CanvasRenderingContext2D | null = null;
@@ -16370,6 +16701,12 @@ const { isMonospaceFont, estimateCharAdvanceWidth, defaultMeasureText, wrapText,
       return ctx.measureText(text).width;
     }
 
+    return measureLayoutText(text, font);
+  }
+  // Line breaks, frame sizes and connector lengths all feed the timeline. Use
+  // portable advances for scene geometry even when a native canvas is available.
+  // Painting and subtitle overlays can still use the actual font metrics.
+  function measureLayoutText(text: string, font: string): number {
     const fontSize = parseFontSize(font);
     const boldBoost =
       font.trim().startsWith('700') || font.includes('bold') ? 1.05 : 1.0;
@@ -16379,6 +16716,23 @@ const { isMonospaceFont, estimateCharAdvanceWidth, defaultMeasureText, wrapText,
       total += estimateCharAdvanceWidth(ch, fontSize, boldBoost, mono);
     }
     return total;
+  }
+  // Glyphs are painted individually, so measure their advances without kerning.
+  // Fit the whole block uniformly without changing its line breaks or timing.
+  function fitTextFontSize(
+    lines: readonly string[], font: string, fontSize: number, width: number, indentPx: number
+  ): number {
+    const ctx = getBrowserMeasureCtx();
+    if (!ctx) return fontSize;
+    ctx.font = font;
+    let scale = 1;
+    for (const [index, line] of lines.entries()) {
+      const available = width - (index === 0 ? indentPx : 0);
+      let advance = 0;
+      for (const ch of line) advance += ctx.measureText(ch).width;
+      if (advance > available && available > 0) scale = Math.min(scale, available / advance);
+    }
+    return scale < 1 ? Math.max(1, Math.floor(fontSize * scale * 10) / 10) : fontSize;
   }
   function tokenizeForWrap(paragraph: string): string[] {
     const tokens: string[] = [];
@@ -16463,7 +16817,7 @@ const { isMonospaceFont, estimateCharAdvanceWidth, defaultMeasureText, wrapText,
   }
   function measureSceneNode(
     node: SceneNode,
-    measureFn: MeasureTextFn = defaultMeasureText,
+    measureFn: MeasureTextFn = measureLayoutText,
     fallbackMaxTextWidth?: number,
     fontFamily: string = BOARD_FONT_FAMILY
   ): MeasuredSceneNode {
@@ -16850,7 +17204,7 @@ const { isMonospaceFont, estimateCharAdvanceWidth, defaultMeasureText, wrapText,
     }
     return undefined;
   }
-  return { isMonospaceFont, estimateCharAdvanceWidth, defaultMeasureText, wrapText, measureSceneNode, positionGroupChildren };
+  return { isMonospaceFont, estimateCharAdvanceWidth, defaultMeasureText, fitTextFontSize, wrapText, measureSceneNode, positionGroupChildren };
 })();
 
 // --- Module: src/engine/layout/diagramLayout.ts ---
@@ -17117,7 +17471,7 @@ const { generateShapeStrokes, generateGroupFrameStrokes, generateConnectorStroke
 })();
 
 // --- Module: src/engine/sketch/textStrokes.ts ---
-const { getGlyphStrokeData, getGlyphTipAtProgress, drawProgressiveGlyph } = (() => {
+const { getGlyphTimingStrokeCount, getGlyphStrokeData, getGlyphTipAtProgress, drawProgressiveGlyph } = (() => {
   const MAX_GLYPH_CACHE = 1600;
   const glyphCache = new Map<string, GlyphStrokeData>();
   let measureCanvasCtx: CanvasRenderingContext2D | null = null;
@@ -17146,6 +17500,14 @@ const { getGlyphStrokeData, getGlyphTipAtProgress, drawProgressiveGlyph } = (() 
       (code >= 0xff00 && code <= 0xffef) ||
       (code >= 0x3000 && code <= 0x303f)
     );
+  }
+  function fallbackStrokeCount(char: string): number {
+    return isWide(char) || (hash2D(4, 0, hashString(char || '?')) & 1) === 1 ? 4 : 3;
+  }
+  // Use the same pacing as a plain script compile, independent of fonts, ink pixels
+  // and optional glyph providers. Actual segments still drive the pen trajectory.
+  function getGlyphTimingStrokeCount(char: string): number {
+    return getBuiltinStrokeCount(char) ?? fallbackStrokeCount(char);
   }
   function cacheGlyphData(key: string, data: GlyphStrokeData): void {
     if (glyphCache.size >= MAX_GLYPH_CACHE) {
@@ -17194,7 +17556,7 @@ const { getGlyphStrokeData, getGlyphTipAtProgress, drawProgressiveGlyph } = (() 
       ],
     ];
 
-    if (isWide(char) || (hash2D(4, 0, charSeed) & 1) === 1) {
+    if (fallbackStrokeCount(char) === 4) {
       strokes.push([
         { x: cx - rx * (0.58 + jitter(4, 1)), y: cy + ry * (0.74 + jitter(4, 2, 0.14)) },
         { x: cx + rx * (0.74 + jitter(4, 3)), y: cy + ry * (0.68 + jitter(4, 4, 0.14)) },
@@ -17855,7 +18217,7 @@ const { getGlyphStrokeData, getGlyphTipAtProgress, drawProgressiveGlyph } = (() 
 
     ctx.drawImage(scratchCanvas, boxX, boxY, glyph.width, glyph.height);
   }
-  return { getGlyphStrokeData, getGlyphTipAtProgress, drawProgressiveGlyph };
+  return { getGlyphTimingStrokeCount, getGlyphStrokeData, getGlyphTipAtProgress, drawProgressiveGlyph };
 })();
 
 // --- Module: src/engine/timeline/pacing.ts ---
@@ -18053,7 +18415,7 @@ const { compileTimeline } = (() => {
         return;
       }
 
-      const strokeFactor = Math.max(0.72, Math.min(1.35, g.segments.length / 4));
+      const strokeFactor = Math.max(0.72, Math.min(1.35, getGlyphTimingStrokeCount(ch) / 4));
       const endFactor = idx === lastNonSpaceIdx && lastNonSpaceIdx > 0 ? lastCharMult : 1;
       const charDur = Math.max(
         58,
@@ -18143,6 +18505,7 @@ const { compileTimeline } = (() => {
         stepIndex === 0 ? Math.min(340, pacing.leadInMs) : pacing.leadInMs;
       const drawStartMs = startMs + leadInMs;
       let itemCursor = drawStartMs;
+      let playDeadlineMs = 0;
       const items: CompiledItem[] = [];
       const stepRects: Rect[] = [];
       let currentNodeId: string | undefined;
@@ -18307,7 +18670,10 @@ const { compileTimeline } = (() => {
             if (curr.measured.type !== 'text') return;
             const m = curr.measured;
             const weight = curr.node.fontWeight ?? 400;
-            const lineFont = `${weight} ${m.fontSize}px ${boardFontFamily}`;
+            const paintSize = fitTextFontSize(
+              m.lines, `${weight} ${m.fontSize}px ${boardFontFamily}`, m.fontSize, curr.width, m.indentPx
+            );
+            const lineFont = `${weight} ${paintSize}px ${boardFontFamily}`;
             const boxLeftX = curr.cx - curr.width / 2;
             const msPerChar = m.fontSize >= 20 ? 122 : 88;
             const textColor: ChalkColor =
@@ -18328,7 +18694,7 @@ const { compileTimeline } = (() => {
                 m.align,
                 lineIndent,
                 lineFont,
-                m.fontSize,
+                paintSize,
                 textColor,
                 scene.theme,
                 itemCursor,
@@ -18369,12 +18735,18 @@ const { compileTimeline } = (() => {
               const prevSyncItems = activeNodeSyncItems;
               const nodeSyncItems: CompiledStrokeItem[] = [];
               const startItemLen = items.length;
+              let minPlayMs = 0;
               activeNodeSyncItems = nodeSyncItems;
               try {
                 plugin.compile(curr, {
                   theme: scene.theme,
                   fontFamily: boardFontFamily,
                   pushStroke,
+                  requestMinPlayMs(ms) {
+                    if (ms > 0 && Number.isSafeInteger(Math.ceil(ms))) {
+                      minPlayMs = Math.max(minPlayMs, Math.ceil(ms));
+                    }
+                  },
                   pushTextLine: (input) => {
                     const fontSize = input.fontSize ?? 18;
                     const weight = input.fontWeight ?? 400;
@@ -18408,12 +18780,16 @@ const { compileTimeline } = (() => {
                 });
               } finally {
                 activeNodeSyncItems = prevSyncItems;
-                if (nodeSyncItems.length > 0) {
+                if (items.length > startItemLen && (nodeSyncItems.length > 0 || minPlayMs > 0)) {
                   let nodeEndMs = 0;
                   for (let k = startItemLen; k < items.length; k++) {
                     if (items[k].endMs > nodeEndMs) {
                       nodeEndMs = items[k].endMs;
                     }
+                  }
+                  // A sibling may finish drawing later. Only the outstanding time extends the step.
+                  if (minPlayMs > 0) {
+                    playDeadlineMs = Math.max(playDeadlineMs, nodeEndMs + minPlayMs);
                   }
                   for (const syncItem of nodeSyncItems) {
                     syncItem.animateStartMs = nodeEndMs;
@@ -18504,7 +18880,7 @@ const { compileTimeline } = (() => {
       const drawEndMs =
         items.length > 0 ? items[items.length - 1].endMs : drawStartMs + 200;
       const pauseMs = step.pauseMs ?? pacing.stepPauseMs;
-      const endMs = drawEndMs + pauseMs;
+      const endMs = Math.max(drawEndMs + pauseMs, playDeadlineMs);
 
       const focusBounds =
         stepRects.length > 0 ? mergeBounds(stepRects, 24) : layout.bounds;
@@ -18541,6 +18917,8 @@ const { compileTimeline } = (() => {
       layout,
       fullBounds: layout.bounds,
       spotlight: scene.spotlight === true,
+      spotlightFloor: layoutPlugin.spotlightFloor,
+      fadePenOnPause: scene.handStyle === 'tip-fade',
       pacing,
     };
   }
@@ -18618,7 +18996,7 @@ const { evaluateTimelineAt } = (() => {
       return undefined;
     }
 
-    const dimFloor = 0.26;
+    const dimFloor = timeline.spotlightFloor ?? 0.26;
     const fadeMs = 260;
     const outroFadeMs = 420;
     const focusSets = timeline.steps.map(
@@ -18831,6 +19209,9 @@ const { evaluateTimelineAt } = (() => {
     const nextItem = allItems[Math.min(allItems.length - 1, prevIdx + 1)];
     const gapSpan = Math.max(1, nextItem.startMs - prevItem.endMs);
     const rawU = (tMs - prevItem.endMs) / gapSpan;
+    // Count actual pen-up time, including the next lead-in and any automatic hold.
+    const fade = timeline.fadePenOnPause && gapSpan >= 1100;
+    const restAlpha = fade ? 0 : pacing.restAlpha;
 
     const settleEnd =
       pacing.settleHoldMs > 0
@@ -18863,7 +19244,7 @@ const { evaluateTimelineAt } = (() => {
       prevItem.endPoint.y + Math.round(pacing.retreatOffsetPx * 0.85);
 
     if (tMs < moveStart) {
-      if (pacing.settleHoldMs <= 0) {
+      if (!fade && pacing.settleHoldMs <= 0) {
         return finish({
           visible: true,
           worldX: retreatX,
@@ -18873,7 +19254,7 @@ const { evaluateTimelineAt } = (() => {
           color: nextItem.color,
           velocity: 0,
           seed: 0,
-          alpha: pacing.restAlpha,
+          alpha: restAlpha,
         });
       }
       const retreatWindow = Math.max(
@@ -18882,7 +19263,7 @@ const { evaluateTimelineAt } = (() => {
       );
       const ru = easeInOut(Math.min(1, (tMs - settleEnd) / retreatWindow));
       return finish({
-        visible: true,
+        visible: !fade || ru < 1,
         worldX: prevItem.endPoint.x + (retreatX - prevItem.endPoint.x) * ru,
         worldY: prevItem.endPoint.y + (retreatY - prevItem.endPoint.y) * ru,
         penDown: false,
@@ -18890,7 +19271,7 @@ const { evaluateTimelineAt } = (() => {
         color: nextItem.color,
         velocity: 0,
         seed: 0,
-        alpha: 0.98 + (pacing.restAlpha - 0.98) * ru,
+        alpha: 0.98 + (restAlpha - 0.98) * ru,
       });
     }
 
@@ -18906,7 +19287,7 @@ const { evaluateTimelineAt } = (() => {
     const startY = hadRetreat ? retreatY : prevItem.endPoint.y;
 
     return finish({
-      visible: true,
+      visible: !fade || u > 0,
       worldX: startX + (nextItem.startPoint.x - startX) * u,
       worldY: startY + (nextItem.startPoint.y - startY) * u,
       penDown: false,
@@ -18914,7 +19295,7 @@ const { evaluateTimelineAt } = (() => {
       color: nextItem.color,
       velocity: 0.2,
       seed: 0,
-      alpha: hadRetreat ? pacing.restAlpha + (1 - pacing.restAlpha) * u : 1,
+      alpha: hadRetreat ? restAlpha + (1 - restAlpha) * u : 1,
     });
   }
   return { evaluateTimelineAt };
@@ -19087,29 +19468,25 @@ const { getActiveSubtitleAt, generateAutoSubtitles, serializeSubtitlesToSrt, dra
         const startMs = Math.round(seg.startMs + step.startMs);
         const endMs = Math.round(seg.startMs + step.endMs);
 
-        let rawText = step.step.title || `第 ${stepIdx + 1} 步`;
-        let hasCustomSay = false;
-        for (const nid of step.step.nodeIds) {
-          const node = findNodeById(seg.scene.nodes, nid);
-          if (!node || node.type === 'connector') continue;
-          const customSay =
-            typeof node.meta?.say === 'string' ? node.meta.say.trim() : '';
-          if (customSay) {
-            rawText = customSay;
-            hasCustomSay = true;
-          } else if (node.type === 'text') {
-            rawText = node.text.replace(/\s+/g, ' ').trim();
+        const nodes = step.step.nodeIds.map(id => findNodeById(seg.scene.nodes, id));
+        const narration = nodes.map(n => typeof n?.meta?.say === 'string' ? n.meta.say.trim() : '').find(Boolean);
+        const subject = nodes.find(n => n && n.type !== 'connector' &&
+          !(n.type === 'shape' && n.shape === 'divider') &&
+          !(isCustomSceneNode(n) && sceneNodeRegistry.get(resolveCustomNodeKind(n))?.isOverlay));
+        if (!subject && !narration && nodes.some(Boolean)) return;
+
+        let rawText = narration || step.step.title || `第 ${stepIdx + 1} 步`;
+        if (!narration && subject) {
+          if (subject.type === 'text') {
+            rawText = subject.text;
           } else {
-            const summary = getCardSummary(node);
-            rawText = summary.subtitle
-              ? `${summary.label}：${summary.subtitle}`
-              : summary.label;
+            const summary = getCardSummary(subject);
+            rawText = summary.subtitle ? `${summary.label}：${summary.subtitle}` : summary.label;
           }
-          break;
         }
 
         const compact = rawText.replace(/\s+/g, ' ').trim();
-        const maxLen = hasCustomSay ? 120 : 44;
+        const maxLen = narration ? 120 : 44;
         const text =
           compact.length > maxLen ? `${compact.slice(0, maxLen - 3)}...` : compact;
 
@@ -19198,7 +19575,8 @@ const { getActiveSubtitleAt, generateAutoSubtitles, serializeSubtitlesToSrt, dra
     width: number,
     height: number,
     text: string,
-    theme?: ThemeId
+    theme?: ThemeId,
+    portraitCaptionY = 0.89
   ): void {
     const trimmed = text.trim();
     if (!trimmed) return;
@@ -19230,7 +19608,7 @@ const { getActiveSubtitleAt, generateAutoSubtitles, serializeSubtitlesToSrt, dra
     const padY = Math.max(7, Math.round(fontSize * 0.42));
     const boxW = Math.min(width - 24, Math.ceil(widest + padX * 2));
     const boxH = lines.length * lineHeight + padY * 2;
-    const centerY = Math.min(height - boxH / 2 - 14, height * 0.89);
+    const centerY = Math.min(height - boxH / 2 - 14, height * (height > width ? portraitCaptionY : 0.89));
     const x = (width - boxW) / 2;
     const y = centerY - boxH / 2;
 
@@ -19257,6 +19635,56 @@ const { getActiveSubtitleAt, generateAutoSubtitles, serializeSubtitlesToSrt, dra
 
 // --- Module: src/engine/parser/projectScript.ts ---
 const { parseProjectScript, generateScriptSpec } = (() => {
+  // Inspect resolved values without rewriting the source, including extension keys.
+  function diagnoseSceneNodes(scenes: readonly LessonScene[]): ScriptDiagnostic[] {
+    const result: ScriptDiagnostic[] = [];
+    function visit(node: SceneNode, scene: number): void {
+      if (node.type === 'group') {
+        node.children.forEach(child => visit(child, scene));
+        return;
+      }
+      if (!isCustomSceneNode(node)) return;
+      const kind = resolveCustomNodeKind(node);
+      const plugin = sceneNodeRegistry.get(kind);
+      const props = node.props ?? {};
+      function report(key: string, severity: ScriptDiagnostic['severity'], message: string) {
+        const input = Object.hasOwn(props, key) ? '=' + JSON.stringify(props[key]) : '';
+        result.push({scene, nodeId: node.id, kind, key, severity,
+          message: `Scene ${scene} [node:${kind}#${node.id}] ${key}${input}: ${message}`});
+      }
+      if (!plugin) {
+        report('kind', 'error', 'Unregistered node. Install the plugin or select a kind from --spec.');
+        return;
+      }
+      const fields = plugin.propFields;
+      if (fields) {
+        for (const [key, raw] of Object.entries(props)) {
+          const field = fields.find(f => f.key === key || f.aliases?.includes(key));
+          if (!field) {
+            report(key, 'warning', 'Unknown property retained. Check spelling against --spec.');
+            continue;
+          }
+          if (raw === undefined) continue;
+          const value = readPropBySchema(fields, props, field.key);
+          const effective = value ?? field.default;
+          const invalid = (value === undefined && raw !== '') ||
+            (field.type === 'number' && raw !== '' && Number(raw) !== effective);
+          if (invalid) {
+            const expected = field.enumValues?.join(' | ') ?? (field.type === 'number'
+              ? `number [${field.min ?? '-inf'}..${field.max ?? 'inf'}]` : field.type);
+            report(key, 'error', `Expected ${expected}. Effective value: ${JSON.stringify(effective) ?? 'unset'}.`);
+          }
+        }
+      }
+      for (const issue of plugin.validateProps?.(node) ?? []) {
+        const field = fields?.find(f => f.key === issue.key);
+        const key = [issue.key, ...(field?.aliases ?? [])].find(k => Object.hasOwn(props, k));
+        report(key ?? issue.key, issue.severity, issue.message);
+      }
+    }
+    scenes.forEach((s, i) => s.nodes.forEach(n => visit(n, i + 1)));
+    return result;
+  }
   const SCENE_HEADER_REGEX = /^===\s*scene(?::\s*(.+?))?\s*===$/i;
   const SUBTITLES_HEADER_REGEX = /^===\s*subtitles\s*===$/i;
   const SCENE_META_KEYS = new Set([
@@ -19694,12 +20122,22 @@ const { parseProjectScript, generateScriptSpec } = (() => {
       };
     }
 
-    return { project, warnings, autoSubtitles };
+    project.subtitleMode = customSubtitles.length ? 'custom' : autoSubtitles ? 'auto' : 'off';
+    const diagnostics = diagnoseSceneNodes(scenes);
+    return {
+      project, diagnostics, parserWarnings: warnings,
+      warnings: [...warnings, ...diagnostics.map(d => d.message)],
+      autoSubtitles: project.subtitleMode === 'auto',
+    };
   }
   function serializeProjectScript(project: LessonProject): string {
     const existingSubtitles = project.subtitles ?? [];
     let subtitleMode: 'auto' | 'custom' | 'off' = 'off';
-    if (existingSubtitles.length > 0) {
+    if (project.subtitleMode === 'auto') {
+      subtitleMode = 'auto';
+    } else if (project.subtitleMode === 'custom' && existingSubtitles.length) {
+      subtitleMode = 'custom';
+    } else if (existingSubtitles.length > 0) {
       const autoCues = generateAutoSubtitles(compileProjectTimeline(project));
       const matchesAuto =
         autoCues.length === existingSubtitles.length &&
@@ -19805,14 +20243,15 @@ const { parseProjectScript, generateScriptSpec } = (() => {
       '# Penova Declarative Project Script Specification (.penova.md)',
       '',
       'This specification is dynamically generated from Penova’s active plugin registries.',
-      'Any script following this format compiles directly into plugins, scenes, animations, and 1080P video.',
+      'Use --check with the intended exporter to verify the scene timings, resources and field values.',
       '',
       '## 1. Document Structure',
       '',
-      '- Optional top frontmatter (`--- ... ---`): `title`, `aspectRatio` (`16:9` | `9:16`), `subtitles` (`auto` | `off`).',
+      '- Optional top frontmatter (`--- ... ---`): `title`, `aspectRatio` (`16:9` | `9:16`), `subtitles` (`auto` | `custom` | `off`).',
       '- Divide scenes with `=== scene ===` (or `=== scene: Scene Title ===`).',
-      '- Each scene starts with optional `key: value` metadata lines (`title`, `theme`, `layout`, `camera`, `hand`, `transition`, `spotlight`: `true` | `false`, `pacing`: `natural` | `crisp` | `deliberate` | `linear`, `font`: `theme-default` | `xiaolai` | `marker` | `kuaile` | `longcang` | `blueprint-hand` | `wenkai`), terminated by `---`, followed by the scene body formatted for that `layout`’s `textCodec`.',
+      '- Each scene starts with optional `key: value` metadata lines (`title`, `theme`, `layout`, `camera`, `hand`, `transition`, `spotlight`: `true` | `false`, `pacing`: `natural` | `crisp` | `deliberate` | `linear`, `font`: `theme-default` | `xiaolai` | `marker` | `kuaile` | `longcang` | `blueprint-hand` | `wenkai` | `kaiti-stroke`), terminated by `---`, followed by the scene body formatted for that `layout`’s `textCodec`.',
       '',
+      '- Time units: pause and transitionDuration are milliseconds. Positions and dimensions use canvas coordinates (px).',
       '## 2. Currently Registered Plugins (Valid IDs)',
       '',
       `- **theme**: ${themes.map((t) => `\`${t.id}\` (${t.name})`).join(', ')}`,
@@ -19833,16 +20272,28 @@ const { parseProjectScript, generateScriptSpec } = (() => {
                       f.min !== undefined || f.max !== undefined
                         ? ` [${f.min ?? ''}..${f.max ?? ''}]`
                         : '';
-                    return `\`${f.key}\`: ${f.type}${fmt}${range}`;
-                  })
-                  .join(', ');
-                return `  - \`[node:${sn.id}]\` props: ${fieldsSummary}`;
+                    return [
+                      `\`${f.key}\`: ${f.type}${fmt}${range}`,
+                      f.enumValues?.join(' | '),
+                      f.default !== undefined ? 'default=' + JSON.stringify(f.default) : '',
+                      f.step !== undefined ? 'step=' + f.step : '',
+                      f.aliases?.length ? 'aliases=' + f.aliases.join('/') : '',
+                      f.description,
+                    ].filter(Boolean).join(' ');
+                  }).join('\n    - ');
+                return [
+                  `  - \`[node:${sn.id}]\` props:\n    - ${fieldsSummary}`,
+                  sn.usage && '    Usage: ' + sn.usage,
+                  sn.snippet && '    Example: ' + sn.snippet,
+                ].filter(Boolean).join('\n');
               }),
           ]
         : []),
       `- **camera**: ${cameras.map((c) => `\`${c.id}\` (${c.name})`).join(', ')}`,
       `- **hand**: ${hands.map((h) => `\`${h.id}\` (${h.name})`).join(', ')}`,
       `- **transition**: ${transitions.map((tr) => `\`${tr.id}\` (${tr.name})`).join(', ')}`,
+      '',
+      '- With storyboard and static-overview, position objects by their centres relative to the frame centre (880×480 landscape or 480×880 portrait). Use separate compositions per ratio. Keep captions clear.',
       '',
       '## 3. Registered Layout Script Formats (`SceneTextCodec`)',
       '',
@@ -20554,6 +21005,7 @@ const { evaluateSceneFrameSnapshot, evaluateProjectFrameSnapshot, renderSceneFra
     return {
       kind: 'scene',
       sceneId: scene.id,
+      portraitCaptionY: layoutRegistry.get(scene.layoutMode)?.portraitCaptionY,
       title: scene.title,
       theme: scene.theme,
       handStyle: scene.handStyle,
@@ -20916,7 +21368,7 @@ const { evaluateSceneFrameSnapshot, evaluateProjectFrameSnapshot, renderSceneFra
     const deg = (((Math.PI * 0.22 + microSway) * 180) / Math.PI).toFixed(2);
     const instrument = renderInstrumentSvg(snap.theme, snap.pen.colorHex);
 
-    if (snap.handStyle === 'tip-only') {
+    if (snap.handStyle === 'tip-only' || snap.handStyle === 'tip-fade') {
       parts.push(
         `<g transform="translate(${px},${py}) scale(${scale}) rotate(${deg})" opacity="${snap.pen.alpha.toFixed(
           3
@@ -21210,7 +21662,8 @@ const { evaluateSceneFrameSnapshot, evaluateProjectFrameSnapshot, renderSceneFra
     width: number,
     height: number,
     text?: string,
-    palette?: ThemePalette
+    palette?: ThemePalette,
+    portraitCaptionY = 0.89
   ): string {
     const trimmed = text?.trim();
     if (!trimmed) return '';
@@ -21239,7 +21692,7 @@ const { evaluateSceneFrameSnapshot, evaluateProjectFrameSnapshot, renderSceneFra
     }
     const boxW = Math.min(width - 24, Math.max(160, Math.ceil(widest + padX * 2)));
     const x = (width - boxW) / 2;
-    const y = Math.min(height - boxH - 14, height * 0.89 - boxH / 2);
+    const y = Math.min(height - boxH - 14, height * (height > width ? portraitCaptionY : 0.89) - boxH / 2);
 
     const fillBg = escapeXml(palette?.subtitleBg ?? 'rgba(11, 15, 22, 0.80)');
     const strokeBorder = escapeXml(
@@ -21369,7 +21822,8 @@ const { evaluateSceneFrameSnapshot, evaluateProjectFrameSnapshot, renderSceneFra
         width,
         height,
         snapshot.subtitleText,
-        snapshot.palette
+        snapshot.palette,
+        snapshot.portraitCaptionY
       );
       return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${body}${sub}</svg>`;
     }
@@ -21382,7 +21836,8 @@ const { evaluateSceneFrameSnapshot, evaluateProjectFrameSnapshot, renderSceneFra
         width,
         height,
         snapshot.subtitleText,
-        chosen.palette
+        chosen.palette,
+        chosen.portraitCaptionY
       );
       return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${renderSceneLayerSvg(
         chosen,
@@ -21396,7 +21851,8 @@ const { evaluateSceneFrameSnapshot, evaluateProjectFrameSnapshot, renderSceneFra
       width,
       height,
       snapshot.subtitleText,
-      subPalette
+      subPalette,
+      (p < 0.5 ? snapshot.fromScene : snapshot.toScene).portraitCaptionY
     );
 
     const toLayer = renderSceneLayerSvg(snapshot.toScene, `${uid}-bg-to`);
@@ -21633,13 +22089,11 @@ const { renderProjectFrame } = (() => {
         globalTMs
       );
       if (activeCue) {
-        const activeTheme =
-          evalState.kind === 'scene'
-            ? evalState.segment.scene.theme
-            : evalState.progress < 0.5
-            ? evalState.fromSegment.scene.theme
-            : evalState.toSegment.scene.theme;
-        drawSubtitleOverlay(ctx, width, height, activeCue.text, activeTheme);
+        const activeScene = evalState.kind === 'scene'
+          ? evalState.segment.scene
+          : (evalState.progress < 0.5 ? evalState.fromSegment : evalState.toSegment).scene;
+        drawSubtitleOverlay(ctx, width, height, activeCue.text, activeScene.theme,
+          layoutRegistry.get(activeScene.layoutMode)?.portraitCaptionY);
       }
     }
   }
@@ -21752,8 +22206,14 @@ const { exportScriptToVideo } = (() => {
       const effectiveCompiled = needsRuntime
         ? compileProjectTimeline(compiledProject.project)
         : compiledProject;
+      const timed = effectiveCompiled.project.subtitleMode === 'auto'
+        ? { ...effectiveCompiled, project: {
+            ...effectiveCompiled.project,
+            subtitles: generateAutoSubtitles(effectiveCompiled),
+          } }
+        : effectiveCompiled;
       const source = createProjectFrameSource(
-        effectiveCompiled,
+        timed,
         options.fps ?? defaultFps
       );
       const plugin = exportRegistry.getOrDefault(exporterId);
@@ -21793,7 +22253,9 @@ const { exportScriptToVideo } = (() => {
       return {
         ...out,
         project: parsed.project,
-        warnings: parsed.warnings,
+        warnings: nodeRuntime
+          ? [...parsed.warnings, ...fontFallbackWarnings(parsed.project.scenes, nodeRuntime.registeredFonts)]
+          : parsed.warnings,
         subtitlesSrt: parsed.project.subtitles
           ? serializeSubtitlesToSrt(parsed.project.subtitles)
           : '',
@@ -22126,6 +22588,14 @@ const { serializeProjectToJson } = (() => {
           ? raw.handStyle
           : 'hand-chalk',
       nodes,
+      font: typeof raw.font === 'string' && isSceneFontPreset(raw.font) ? raw.font : undefined,
+      spotlight: typeof raw.spotlight === 'boolean' ? raw.spotlight : undefined,
+      pacing: typeof raw.pacing === 'string' && isPacingPreset(raw.pacing)
+        ? raw.pacing
+        : isRecord(raw.pacing)
+          ? Object.fromEntries(Object.entries(raw.pacing).filter(([key, value]) =>
+              Object.hasOwn(PACING_PRESETS.natural, key) && finiteNumber(value) !== undefined))
+          : undefined,
       customSteps: normalizeCustomSteps(raw.customSteps),
       transitionOut: isRecord(raw.transitionOut) &&
         typeof raw.transitionOut.type === 'string'
@@ -22217,6 +22687,8 @@ const { serializeProjectToJson } = (() => {
       aspectRatio,
       scenes,
       subtitles,
+      subtitleMode: candidate.subtitleMode === 'auto' || candidate.subtitleMode === 'custom' ||
+        candidate.subtitleMode === 'off' ? candidate.subtitleMode : undefined,
       showSubtitles:
         typeof candidate.showSubtitles === 'boolean'
           ? candidate.showSubtitles
@@ -22267,9 +22739,54 @@ function printUsage(): void {
       'Usage (Self-Contained Penova Skill Runner):',
       '  node render-script.ts --spec',
       '  node render-script.ts <input.penova.md> [output-dir] [--exporter=poster-svg|svg-sequence-tar|node-mp4] [--fps=12|24] [--font-dir=<dir>] [--data-dir=<dir>]',
-      '  # On Node < 22.6 use: npx tsx render-script.ts ...',
+      '  --check    Print JSON diagnostics and duration without writing files',
+      '  --strict   Block export on parser warnings or invalid values (exit 2)',
+      '  Node 22.6–22.17: node --experimental-strip-types render-script.ts ...',
     ].join('\n')
   );
+}
+
+// Stage every output before replacing any existing file. Keep rollback copies
+// on the same volume so individual replacements are atomic renames.
+function publishFiles(dir: string, files: Map<string, string | Uint8Array>): void {
+  const stage = mkdtempSync(join(dir, '.penova-export-'));
+  const replaced: { target: string; backup?: string }[] = [];
+  let preserve = false;
+  try {
+    const pending = Array.from(files, ([target, bytes], i) => {
+      const path = join(stage, basename(target));
+      writeFileSync(path, bytes, { flag: 'wx' });
+      let backup: string | undefined;
+      if (existsSync(target)) {
+        if (!lstatSync(target).isFile()) throw new Error('Invalid output file: ' + target);
+        backup = join(stage, String(i) + '.backup');
+        copyFileSync(target, backup);
+      }
+      return { path, target, backup };
+    });
+    for (const file of pending) {
+      renameSync(file.path, file.target);
+      replaced.push(file);
+    }
+  } catch (error) {
+    for (const { target, backup } of replaced.reverse()) {
+      try {
+        if (backup) renameSync(backup, target);
+        else unlinkSync(target);
+      } catch {
+        preserve = true;
+      }
+    }
+    if (preserve) throw new Error('Rollback incomplete. Recovery files: ' + stage, { cause: error });
+    throw error;
+  } finally {
+    if (!preserve) rmSync(stage, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+const cancellation = new AbortController();
+function cancelExport(): void {
+  cancellation.abort();
 }
 
 async function main(): Promise<void> {
@@ -22311,53 +22828,93 @@ async function main(): Promise<void> {
     ? Math.max(1, Number(fpsArg.slice('--fps='.length)) || defaultFps)
     : defaultFps;
 
+  if (fpsArg && (!Number.isFinite(Number(fpsArg.slice(6))) || Number(fpsArg.slice(6)) <= 0)) {
+    throw new Error('Expected a finite positive --fps value');
+  }
   const scriptText = readFileSync(resolve(inputPath), 'utf8');
+  if (!exportRegistry.get(exporterId)) throw new Error('Unknown exporter: ' + exporterId);
+  if (args.includes('--strict') || args.includes('--check')) {
+    const runtime = exporterId === 'node-mp4' ? await initNodeCanvasRuntime() : null;
+    try {
+      const parsed = parseProjectScript(scriptText);
+      const compiled = compileProjectTimeline(parsed.project);
+      const issues = parsed.diagnostics;
+      const parserWarnings = parsed.parserWarnings;
+      const fontWarnings = runtime ? fontFallbackWarnings(parsed.project.scenes, runtime.registeredFonts) : [];
+      const ok = !parserWarnings.length && !issues.some(d => d.severity === 'error');
+      const report = {
+        ok, exporterId, durationMs: compiled.totalDurationMs,
+        scenes: compiled.segments.map(seg => ({
+          title: seg.scene.title, startMs: seg.startMs, endMs: seg.endMs,
+        })),
+        parserWarnings, diagnostics: issues, fontWarnings,
+      };
+      if (args.includes('--check') || !ok) {
+        console.log(JSON.stringify(report, null, 2));
+        if (!ok) process.exitCode = 2;
+        return;
+      }
+    } finally {
+      runtime?.release();
+    }
+  }
   const stem = basename(inputPath).replace(/\.(penova\.md|md|txt)$/i, '');
   mkdirSync(outDir, { recursive: true });
 
+  process.on('SIGINT', cancelExport);
+  process.on('SIGTERM', cancelExport);
+  const signal = cancellation.signal;
   const poster = await exportScriptToVideo(scriptText, {
+    signal,
     exporterId: 'poster-svg',
     fps,
     onProgress: () => {},
   });
 
-  if (poster.warnings.length > 0) {
+  let lastProgress = -1;
+  const out = exporterId === 'poster-svg' ? poster : await exportScriptToVideo(scriptText, {
+      exporterId,
+      signal,
+      fps,
+      onProgress: (pct) => {
+        if (pct !== lastProgress && (pct === 100 || pct % 25 === 0)) {
+          lastProgress = pct;
+          console.log(`  [${exporterId}] ${pct}%`);
+        }
+      },
+    });
+
+  if (out.warnings.length > 0) {
     console.warn('Warnings:');
-    for (const w of poster.warnings) console.warn(`  - ${w}`);
+    for (const w of out.warnings) console.warn(`  - ${w}`);
   }
 
   const jsonPath = join(outDir, `${stem}.penova.json`);
-  writeFileSync(jsonPath, serializeProjectToJson(poster.project), 'utf8');
+  const files = new Map<string, string | Uint8Array>();
+  files.set(jsonPath, serializeProjectToJson(out.project));
 
   const posterPath = join(outDir, `${stem}.svg`);
-  writeFileSync(posterPath, await poster.blob.text(), 'utf8');
+  files.set(posterPath, await poster.blob.text());
 
   let srtPath: string | null = null;
-  if (poster.subtitlesSrt.trim()) {
+  if (out.subtitlesSrt.trim()) {
     srtPath = join(outDir, `${stem}.srt`);
-    writeFileSync(srtPath, poster.subtitlesSrt, 'utf8');
+    files.set(srtPath, out.subtitlesSrt);
   }
 
+  const outPath = exporterId === 'poster-svg' ? null : join(outDir, out.filename);
+  if (outPath) files.set(outPath, Buffer.from(await out.blob.arrayBuffer()));
+  signal.throwIfAborted();
+  publishFiles(outDir, files);
+
   console.log(
-    `Project: ${poster.project.title} (${poster.project.scenes.length} scenes)`
+    `Project: ${out.project.title} (${out.project.scenes.length} scenes)`
   );
   console.log(`  - Studio JSON: ${jsonPath}`);
   console.log(`  - Vector Poster: ${posterPath}`);
   if (srtPath) console.log(`  - Subtitles: ${srtPath}`);
 
-  if (exporterId !== 'poster-svg') {
-    const out = await exportScriptToVideo(scriptText, {
-      exporterId,
-      fps,
-      onProgress: (pct) => {
-        if (pct === 100 || pct % 25 === 0) {
-          console.log(`  [${exporterId}] ${pct}%`);
-        }
-      },
-    });
-    const outPath = join(outDir, out.filename);
-    const buf = Buffer.from(await out.blob.arrayBuffer());
-    writeFileSync(outPath, buf);
+  if (outPath) {
     console.log(
       `  - Exported (${exporterId}): ${outPath} (${out.summary ?? ''})`
     );
@@ -22365,6 +22922,9 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error(err);
-  process.exitCode = 1;
+  console.error(cancellation.signal.aborted ? 'Export cancelled' : err);
+  process.exitCode = cancellation.signal.aborted ? 130 : 1;
+}).finally(() => {
+  process.off('SIGINT', cancelExport);
+  process.off('SIGTERM', cancelExport);
 });

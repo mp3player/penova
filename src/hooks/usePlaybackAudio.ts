@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ThemeId } from '../model/scene';
 import {
   CompiledProjectTimeline,
@@ -13,6 +13,7 @@ import {
 import { useI18n } from '../i18n';
 
 export interface UsePlaybackAudioParams {
+  presenting: boolean;
   compiledProject: CompiledProjectTimeline;
   evalState: ProjectEvalState;
   activeTheme: ThemeId;
@@ -33,6 +34,7 @@ export interface UsePlaybackAudioParams {
 }
 
 export function usePlaybackAudio({
+  presenting,
   compiledProject,
   evalState,
   activeTheme,
@@ -190,7 +192,8 @@ export function usePlaybackAudio({
         tag === 'textarea' ||
         tag === 'select' ||
         target?.isContentEditable;
-      if (isInput || exporting) return;
+      if (isInput || exporting || (presenting && e.code !== 'Space')) return;
+      if (e.code === 'Space' && tag === 'button') return;
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -259,6 +262,7 @@ export function usePlaybackAudio({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     exporting,
+    presenting,
     selectedNodeId,
     compiledProject.totalDurationMs,
     onUndo,
@@ -298,7 +302,7 @@ export function usePlaybackAudio({
     setIsPlaying(true);
   };
 
-  const handleSeek = (nextMs: number) => {
+  const handleSeek = useCallback((nextMs: number) => {
     setIsPlaying(false);
     const clamped = Math.max(
       0,
@@ -306,7 +310,7 @@ export function usePlaybackAudio({
     );
     tMsRef.current = clamped;
     setTMs(clamped);
-  };
+  }, [compiledProject.totalDurationMs, setIsPlaying, setTMs, tMsRef]);
 
   const handleImportAudioFile = (file: File) => {
     const url = URL.createObjectURL(file);

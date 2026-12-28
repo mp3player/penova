@@ -101,12 +101,13 @@ async function loadJsonAsset(
       readFileSync: (p: string, enc: string) => string;
     };
     const path = (await dynamicImport('node:path')) as {
+      delimiter: string;
       join: (...parts: string[]) => string;
     };
 
     const cwd = nodeProc.cwd();
     const rawEnvDirs = nodeProc.env?.PENOVA_DATA_DIR ?? '';
-    const envDirs = rawEnvDirs ? rawEnvDirs.split(':').filter(Boolean) : [];
+    const envDirs = rawEnvDirs ? rawEnvDirs.split(path.delimiter).filter(Boolean) : [];
     const candidateDirs = [
       ...extraDataDirs,
       ...envDirs,

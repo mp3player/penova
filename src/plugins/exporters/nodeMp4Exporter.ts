@@ -18,6 +18,7 @@ export interface NodeCanvasInitOptions {
 
 export interface NodeCanvasRuntimeHandle {
   createCanvas: (width: number, height: number) => HTMLCanvasElement;
+  registeredFonts: ReadonlySet<string>;
   release: () => void;
 }
 
@@ -34,7 +35,9 @@ interface NodeReadableLike {
 }
 
 interface NodeWritableLike {
-  write(chunk: Uint8Array): boolean;
+  write(chunk: Uint8Array, callback: (error?: Error | null) => void): boolean;
+  on(event: 'error', fn: (error: Error) => void): void;
+  destroy(): void;
   end(): void;
 }
 
@@ -87,6 +90,7 @@ function getNodeProcess(): NodeProcessLike | undefined {
 
 let activeNodeRuntimeRefs = 0;
 let cachedCanvasModule: NodeCanvasModuleLike | null = null;
+const registeredFamilies = new Set<string>();
 const registeredFontPairs = new Set<string>();
 
 function isNodeRuntimeEnvironment(): boolean {
@@ -120,13 +124,14 @@ async function resolveNodeCanvasModule(
     existsSync: (p: string) => boolean;
   };
   const path = (await dynamicImport('node:path')) as {
+    delimiter: string;
     join: (...parts: string[]) => string;
   };
 
   const nodeProc = getNodeProcess();
   const cwd = nodeProc?.cwd() ?? '/';
   const rawEnvMods = nodeProc?.env?.PENOVA_NODE_MODULES ?? '';
-  const envModules = rawEnvMods ? rawEnvMods.split(':').filter(Boolean) : [];
+  const envModules = rawEnvMods ? rawEnvMods.split(path.delimiter).filter(Boolean) : [];
   const candidateDirs = [
     ...extraModulePaths,
     ...envModules,
@@ -165,13 +170,14 @@ async function registerRuntimeFonts(
     existsSync: (p: string) => boolean;
   };
   const path = (await dynamicImport('node:path')) as {
+    delimiter: string;
     join: (...parts: string[]) => string;
   };
 
   const nodeProc = getNodeProcess();
   const cwd = nodeProc?.cwd() ?? '/';
   const rawEnvFontDirs = nodeProc?.env?.PENOVA_FONT_DIR ?? '';
-  const envDirs = rawEnvFontDirs ? rawEnvFontDirs.split(':').filter(Boolean) : [];
+  const envDirs = rawEnvFontDirs ? rawEnvFontDirs.split(path.delimiter).filter(Boolean) : [];
   const fontDirs = [
     ...extraFontDirs,
     ...envDirs,
@@ -195,8 +201,14 @@ async function registerRuntimeFonts(
     for (const alias of spec.aliases) {
       const regKey = `${foundPath}=>${alias}`;
       if (registeredFontPairs.has(regKey)) continue;
-      registeredFontPairs.add(regKey);
-      canvasMod.GlobalFonts.registerFromPath(foundPath, alias);
+      try {
+        if (canvasMod.GlobalFonts.registerFromPath(foundPath, alias)) {
+          registeredFontPairs.add(regKey);
+          registeredFamilies.add(alias);
+        }
+      } catch {
+        // An invalid optional font is reported with the affected scene.
+      }
     }
   }
 }
@@ -224,6 +236,7 @@ export async function initNodeCanvasRuntime(
 
   let released = false;
   return {
+    registeredFonts: registeredFamilies,
     createCanvas: (width, height) => canvasMod.createCanvas(width, height),
     release: () => {
       if (released) return;
@@ -288,10 +301,6 @@ export const nodeMp4ExporterPlugin: ExportPlugin = {
           opts: { stdio: ['pipe', 'ignore', 'pipe'] }
         ) => NodeChildProcessLike;
       };
-      const eventsMod = (await dynamicImport('node:events')) as {
-        once: (emitter: unknown, ev: string) => Promise<unknown[]>;
-      };
-
       const width = Math.max(2, Math.round(source.width));
       const height = Math.max(2, Math.round(source.height));
       const exportFps = Math.max(1, Math.round(source.fps || NODE_MP4_DEFAULT_FPS));
@@ -347,10 +356,17 @@ export const nodeMp4ExporterPlugin: ExportPlugin = {
         procError =
           err instanceof Error ? err : new Error(`FFmpeg error: ${String(err)}`);
       });
-      proc.once('close', () => {
-        procClosed = true;
+      // Spawn failures emit error before close. Always reap the child, including
+      // when a broken pipe or a renderer exception interrupts the frame loop.
+      proc.stdin.on('error', (err) => {
+        procError ??= err;
       });
-      const exitPromise = eventsMod.once(proc, 'close');
+      const exitPromise = new Promise<unknown>((resolve) => {
+        proc.once('close', (code) => {
+          procClosed = true;
+          resolve(code);
+        });
+      });
 
       const onAbort = () => {
         try {
@@ -361,14 +377,15 @@ export const nodeMp4ExporterPlugin: ExportPlugin = {
       };
       options.signal?.addEventListener('abort', onAbort, { once: true });
 
-      const canvas = runtime.createCanvas(width, height);
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        throw new Error('Failed to create Node 2D canvas rendering context');
-      }
-
-      options.onProgress(0);
       try {
+        throwIfAborted(options.signal);
+        const canvas = runtime.createCanvas(width, height);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          throw new Error('Failed to create Node 2D canvas rendering context');
+        }
+
+        options.onProgress(0);
         for (let i = 0; i <= totalFrames; i++) {
           throwIfAborted(options.signal);
           if (procError) throw procError;
@@ -386,9 +403,10 @@ export const nodeMp4ExporterPlugin: ExportPlugin = {
             imgData.data.byteLength
           );
 
-          if (!proc.stdin.write(frameSlice)) {
-            await eventsMod.once(proc.stdin, 'drain');
-          }
+          // A killed pipe can close without a drain event.
+          await new Promise<void>((resolve, reject) => {
+            proc.stdin.write(frameSlice, (err) => err ? reject(err) : resolve());
+          });
 
           options.onProgress(
             Math.min(95, Math.round((i / Math.max(1, totalFrames)) * 95))
@@ -399,7 +417,7 @@ export const nodeMp4ExporterPlugin: ExportPlugin = {
         }
 
         proc.stdin.end();
-        const [code] = await exitPromise;
+        const code = await exitPromise;
         if (procError) throw procError;
         if (code !== 0) {
           const errText = new TextDecoder()
@@ -409,12 +427,21 @@ export const nodeMp4ExporterPlugin: ExportPlugin = {
             `FFmpeg exited with code ${String(code)}${errText ? `: ${errText}` : ''}`
           );
         }
+      } catch (error) {
+        throwIfAborted(options.signal);
+        throw procError ?? error;
       } finally {
         options.signal?.removeEventListener('abort', onAbort);
+        if (!procClosed) {
+          proc.stdin.destroy();
+          onAbort();
+          await exitPromise;
+        }
       }
 
       throwIfAborted(options.signal);
       const mp4Bytes = await fs.promises.readFile(tmpMp4);
+      throwIfAborted(options.signal);
       options.onProgress(100);
 
       const frameCount = totalFrames + 1;
@@ -437,8 +464,8 @@ export const nodeMp4ExporterPlugin: ExportPlugin = {
             };
           };
           await fs.promises.rm(tmpDir, { recursive: true, force: true });
-        } catch {
-          // Ignore temp cleanup failure
+        } catch (error) {
+          console.warn('Unable to remove temporary MP4 directory:', tmpDir, error);
         }
       }
       runtime.release();

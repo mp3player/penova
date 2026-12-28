@@ -1,0 +1,806 @@
+{
+  "version": 1,
+  "project": {
+    "id": "proj-script-my6yqklo",
+    "title": "忙了一天，清单怎么没变短？",
+    "aspectRatio": "9:16",
+    "scenes": [
+      {
+        "id": "script-scene-1",
+        "title": "早上九点",
+        "theme": "chalkboard",
+        "layoutMode": "storyboard",
+        "cameraMode": "static-overview",
+        "aspectRatio": "9:16",
+        "handStyle": "tip-fade",
+        "nodes": [
+          {
+            "id": "part1",
+            "type": "group",
+            "name": "part1",
+            "color": "white",
+            "arrange": "free",
+            "offset": {
+              "x": -1,
+              "y": 0
+            },
+            "meta": {
+              "say": "忙了一整天，我的待办怎么一件也没少？",
+              "pause": 2100
+            },
+            "children": [
+              {
+                "id": "hook",
+                "type": "text",
+                "name": "忙完一天",
+                "color": "white",
+                "text": "忙完一天",
+                "fontSize": 43,
+                "fontWeight": 700,
+                "maxWidth": 930,
+                "align": "center",
+                "offset": {
+                  "x": -194,
+                  "y": -158
+                }
+              },
+              {
+                "id": "rimam",
+                "type": "custom:sketch",
+                "kind": "sketch",
+                "name": "Ink",
+                "color": "cyan",
+                "props": {
+                  "svg": "M50 0 C117 0 117 100 50 100 C-17 100 -17 0 50 0 Z M50 0 L50 8 M99 50 L91 50 M50 100 L50 92 M0 50 L8 50",
+                  "h": 139,
+                  "width": 152
+                },
+                "offset": {
+                  "x": -194,
+                  "y": -31
+                }
+              },
+              {
+                "id": "handsam",
+                "type": "custom:sketch",
+                "kind": "sketch",
+                "name": "Ink",
+                "color": "yellow",
+                "props": {
+                  "svg": "M0 35 L28 35 L28 0",
+                  "w": 49,
+                  "h": 54
+                },
+                "offset": {
+                  "x": -210,
+                  "y": -51
+                }
+              },
+              {
+                "id": "why",
+                "type": "text",
+                "name": "清单没变短？",
+                "color": "yellow",
+                "text": "清单没变短？",
+                "fontSize": 45,
+                "fontWeight": 700,
+                "maxWidth": 930,
+                "align": "center",
+                "offset": {
+                  "x": -194,
+                  "y": 91
+                }
+              },
+              {
+                "id": "rule",
+                "type": "custom:sketch",
+                "kind": "sketch",
+                "name": "Ink",
+                "color": "yellow",
+                "props": {
+                  "svg": "M0 4 Q102 -3 220 4",
+                  "w": 260,
+                  "h": 40
+                },
+                "offset": {
+                  "x": -194,
+                  "y": 130
+                }
+              }
+            ]
+          },
+          {
+            "id": "part2",
+            "type": "group",
+            "name": "part2",
+            "color": "white",
+            "arrange": "free",
+            "offset": {
+              "x": -1,
+              "y": 0
+            },
+            "meta": {
+              "say": "早上九点，我列下了三件事。写稿、录音、剪片。",
+              "pause": 4100
+            },
+            "children": [
+              {
+                "id": "nine",
+                "type": "text",
+                "name": "09:00   /   待办",
+                "color": "cyan",
+                "text": "09:00   /   待办",
+                "fontSize": 31,
+                "fontWeight": 700,
+                "maxWidth": 930,
+                "align": "center",
+                "offset": {
+                  "x": 169,
+                  "y": -133
+                }
+              },
+              {
+                "id": "box0",
+                "type": "custom:sketch",
+                "kind": "sketch",
+                "name": "Ink",
+                "color": "white",
+                "props": {
+                  "svg": "M0 0 L24 0 L24 24 L0 24 Z",
+                  "w": 41,
+                  "h": 41
+                },
+                "offset": {
+                  "x": 90,
+                  "y": -61
+                }
+              },
+              {
+                "id": "task0",
+                "type": "text",
+                "name": "写稿",
+                "color": "white",
+                "text": "写稿",
+                "fontSize": 38,
+                "fontWeight": 700,
+                "maxWidth": 930,
+                "align": "center",
+                "offset": {
+                  "x": 187,
+                  "y": -61
+                }
+              },
+              {
+                "id": "box1",
+                "type": "custom:sketch",
+                "kind": "sketch",
+                "name": "Ink",
+                "color": "white",
+                "props": {
+                  "svg": "M0 0 L24 0 L24 24 L0 24 Z",
+                  "w": 41,
+                  "h": 41
+                },
+                "offset": {
+                  "x": 90,
+                  "y": 9
+                }
+              },
+              {
+                "id": "task1",
+                "type": "text",
+                "name": "录音",
+                "color": "white",
+                "text": "录音",
+                "fontSize": 38,
+                "fontWeight": 700,
+                "maxWidth": 930,
+                "align": "center",
+                "offset": {
+                  "x": 187,
+                  "y": 9
+                }
+              },
+              {
+                "id": "box2",
+                "type": "custom:sketch",
+                "kind": "sketch",
+                "name": "Ink",
+                "color": "white",
+                "props": {
+                  "svg": "M0 0 L24 0 L24 24 L0 24 Z",
+                  "w": 41,
+                  "h": 41
+                },
+                "offset": {
+                  "x": 90,
+                  "y": 79
+                }
+              },
+              {
+                "id": "task2",
+                "type": "text",
+                "name": "剪片",
+                "color": "white",
+                "text": "剪片",
+                "fontSize": 38,
+                "fontWeight": 700,
+                "maxWidth": 930,
+                "align": "center",
+                "offset": {
+                  "x": 187,
+                  "y": 79
+                }
+              }
+            ]
+          }
+        ],
+        "transitionOut": {
+          "type": "crossfade"
+        },
+        "pacing": "crisp",
+        "font": "xiaolai"
+      },
+      {
+        "id": "script-scene-2",
+        "title": "午间的打勾",
+        "theme": "chalkboard",
+        "layoutMode": "storyboard",
+        "cameraMode": "static-overview",
+        "aspectRatio": "9:16",
+        "handStyle": "tip-fade",
+        "nodes": [
+          {
+            "id": "part3",
+            "type": "group",
+            "name": "part3",
+            "color": "white",
+            "arrange": "free",
+            "offset": {
+              "x": -1,
+              "y": 0
+            },
+            "meta": {
+              "say": "中午，稿子写好了，声音也录完了。",
+              "pause": 1500
+            },
+            "children": [
+              {
+                "id": "noon",
+                "type": "text",
+                "name": "12:00   /   进度",
+                "color": "cyan",
+                "text": "12:00   /   进度",
+                "fontSize": 31,
+                "fontWeight": 700,
+                "maxWidth": 930,
+                "align": "center",
+                "offset": {
+                  "x": -194,
+                  "y": -139
+                }
+              },
+              {
+                "id": "box0",
+                "type": "custom:sketch",
+                "kind": "sketch",
+                "name": "Ink",
+                "color": "white",
+                "props": {
+                  "svg": "M0 0 L24 0 L24 24 L0 24 Z",
+                  "w": 41,
+                  "h": 41
+                },
+                "offset": {
+                  "x": -273,
+                  "y": -69
+                }
+              },
+              {
+                "id": "task0",
+                "type": "text",
+                "name": "写稿",
+                "color": "white",
+                "text": "写稿",
+                "fontSize": 35,
+                "fontWeight": 700,
+                "maxWidth": 930,
+                "align": "center",
+                "offset": {
+                  "x": -176,
+                  "y": -69
+                }
+              },
+              {
+                "id": "box1",
+                "type": "custom:sketch",
+                "kind": "sketch",
+                "name": "Ink",
+                "color": "white",
+                "props": {
+                  "svg": "M0 0 L24 0 L24 24 L0 24 Z",
+                  "w": 41,
+                  "h": 41
+                },
+                "offset": {
+                  "x": -273,
+                  "y": -4
+                }
+              },
+              {
+                "id": "task1",
+                "type": "text",
+                "name": "录音",
+                "color": "white",
+                "text": "录音",
+                "fontSize": 35,
+                "fontWeight": 700,
+                "maxWidth": 930,
+                "align": "center",
+                "offset": {
+                  "x": -176,
+                  "y": -4
+                }
+              },
+              {
+                "id": "box2",
+                "type": "custom:sketch",
+                "kind": "sketch",
+                "name": "Ink",
+                "color": "white",
+                "props": {
+                  "svg": "M0 0 L24 0 L24 24 L0 24 Z",
+                  "w": 41,
+                  "h": 41
+                },
+                "offset": {
+                  "x": -273,
+                  "y": 61
+                }
+              },
+              {
+                "id": "task2",
+                "type": "text",
+                "name": "剪片",
+                "color": "white",
+                "text": "剪片",
+                "fontSize": 35,
+                "fontWeight": 700,
+                "maxWidth": 930,
+                "align": "center",
+                "offset": {
+                  "x": -176,
+                  "y": 61
+                }
+              },
+              {
+                "id": "ticka",
+                "type": "custom:sketch",
+                "kind": "sketch",
+                "name": "Ink",
+                "color": "yellow",
+                "props": {
+                  "svg": "M0 11 L10 22 L33 0",
+                  "w": 57,
+                  "h": 45
+                },
+                "offset": {
+                  "x": -266,
+                  "y": -74
+                }
+              },
+              {
+                "id": "tickb",
+                "type": "custom:sketch",
+                "kind": "sketch",
+                "name": "Ink",
+                "color": "yellow",
+                "props": {
+                  "svg": "M0 11 L10 22 L33 0",
+                  "w": 57,
+                  "h": 45
+                },
+                "offset": {
+                  "x": -266,
+                  "y": -9
+                }
+              }
+            ]
+          },
+          {
+            "id": "part4",
+            "type": "group",
+            "name": "part4",
+            "color": "white",
+            "arrange": "free",
+            "offset": {
+              "x": -1,
+              "y": 0
+            },
+            "meta": {
+              "say": "刚要剪片，又来了两件急活，改图、回信。",
+              "pause": 3200
+            },
+            "children": [
+              {
+                "id": "new",
+                "type": "text",
+                "name": "临时加单",
+                "color": "yellow",
+                "text": "临时加单",
+                "fontSize": 35,
+                "fontWeight": 700,
+                "maxWidth": 930,
+                "align": "center",
+                "offset": {
+                  "x": 169,
+                  "y": -139
+                }
+              },
+              {
+                "id": "rule",
+                "type": "custom:sketch",
+                "kind": "sketch",
+                "name": "Ink",
+                "color": "yellow",
+                "props": {
+                  "svg": "M0 4 Q102 -3 220 4",
+                  "w": 182,
+                  "h": 40
+                },
+                "offset": {
+                  "x": 169,
+                  "y": -107
+                }
+              },
+              {
+                "id": "boxx",
+                "type": "custom:sketch",
+                "kind": "sketch",
+                "name": "Ink",
+                "color": "cyan",
+                "props": {
+                  "svg": "M0 0 L24 0 L24 24 L0 24 Z",
+                  "w": 41,
+                  "h": 41
+                },
+                "offset": {
+                  "x": 90,
+                  "y": -53
+                }
+              },
+              {
+                "id": "taskx",
+                "type": "text",
+                "name": "改图",
+                "color": "cyan",
+                "text": "改图",
+                "fontSize": 35,
+                "fontWeight": 700,
+                "maxWidth": 930,
+                "align": "center",
+                "offset": {
+                  "x": 187,
+                  "y": -53
+                }
+              },
+              {
+                "id": "boxy",
+                "type": "custom:sketch",
+                "kind": "sketch",
+                "name": "Ink",
+                "color": "cyan",
+                "props": {
+                  "svg": "M0 0 L24 0 L24 24 L0 24 Z",
+                  "w": 41,
+                  "h": 41
+                },
+                "offset": {
+                  "x": 90,
+                  "y": 15
+                }
+              },
+              {
+                "id": "tasky",
+                "type": "text",
+                "name": "回信",
+                "color": "cyan",
+                "text": "回信",
+                "fontSize": 35,
+                "fontWeight": 700,
+                "maxWidth": 930,
+                "align": "center",
+                "offset": {
+                  "x": 187,
+                  "y": 15
+                }
+              },
+              {
+                "id": "plus",
+                "type": "text",
+                "name": "+ 2 件",
+                "color": "yellow",
+                "text": "+ 2 件",
+                "fontSize": 31,
+                "fontWeight": 700,
+                "maxWidth": 930,
+                "align": "center",
+                "offset": {
+                  "x": 169,
+                  "y": 83
+                }
+              }
+            ]
+          }
+        ],
+        "transitionOut": {
+          "type": "crossfade"
+        },
+        "pacing": "crisp",
+        "font": "xiaolai"
+      },
+      {
+        "id": "script-scene-3",
+        "title": "晚上复盘",
+        "theme": "chalkboard",
+        "layoutMode": "storyboard",
+        "cameraMode": "static-overview",
+        "aspectRatio": "9:16",
+        "handStyle": "tip-fade",
+        "nodes": [
+          {
+            "id": "part5",
+            "type": "group",
+            "name": "part5",
+            "color": "white",
+            "arrange": "free",
+            "offset": {
+              "x": -1,
+              "y": 0
+            },
+            "meta": {
+              "say": "晚上再看，还有三件没做，我一下就急了。",
+              "pause": 2100
+            },
+            "children": [
+              {
+                "id": "eve",
+                "type": "text",
+                "name": "晚上还剩几件？",
+                "color": "white",
+                "text": "晚上还剩几件？",
+                "fontSize": 43,
+                "fontWeight": 700,
+                "maxWidth": 930,
+                "align": "center",
+                "offset": {
+                  "x": 1,
+                  "y": -158
+                }
+              },
+              {
+                "id": "pending",
+                "type": "text",
+                "name": "剪片   改图   回信",
+                "color": "cyan",
+                "text": "剪片   改图   回信",
+                "fontSize": 34,
+                "fontWeight": 700,
+                "maxWidth": 930,
+                "align": "center",
+                "offset": {
+                  "x": 1,
+                  "y": -71
+                }
+              },
+              {
+                "id": "eq",
+                "type": "text",
+                "name": "3 − 2 + 2 = 3",
+                "color": "white",
+                "text": "3 − 2 + 2 = 3",
+                "fontSize": 45,
+                "fontWeight": 700,
+                "maxWidth": 930,
+                "align": "center",
+                "offset": {
+                  "x": 1,
+                  "y": 2
+                }
+              },
+              {
+                "id": "rule",
+                "type": "custom:sketch",
+                "kind": "sketch",
+                "name": "Ink",
+                "color": "cyan",
+                "props": {
+                  "svg": "M0 4 Q102 -3 220 4",
+                  "w": 318,
+                  "h": 40
+                },
+                "offset": {
+                  "x": 1,
+                  "y": 43
+                }
+              }
+            ]
+          },
+          {
+            "id": "part6",
+            "type": "group",
+            "name": "part6",
+            "color": "white",
+            "arrange": "free",
+            "offset": {
+              "x": -1,
+              "y": 0
+            },
+            "meta": {
+              "say": "可把打过的勾也算上，今天我完成了两件。",
+              "pause": 2850
+            },
+            "children": [
+              {
+                "id": "boxa",
+                "type": "custom:sketch",
+                "kind": "sketch",
+                "name": "Ink",
+                "color": "white",
+                "props": {
+                  "svg": "M0 0 L24 0 L24 24 L0 24 Z",
+                  "w": 41,
+                  "h": 41
+                },
+                "offset": {
+                  "x": -296,
+                  "y": 101
+                }
+              },
+              {
+                "id": "taska",
+                "type": "text",
+                "name": "写稿",
+                "color": "white",
+                "text": "写稿",
+                "fontSize": 35,
+                "fontWeight": 700,
+                "maxWidth": 930,
+                "align": "center",
+                "offset": {
+                  "x": -199,
+                  "y": 101
+                }
+              },
+              {
+                "id": "ticka",
+                "type": "custom:sketch",
+                "kind": "sketch",
+                "name": "Ink",
+                "color": "yellow",
+                "props": {
+                  "svg": "M0 11 L10 22 L33 0",
+                  "w": 57,
+                  "h": 45
+                },
+                "offset": {
+                  "x": -289,
+                  "y": 96
+                }
+              },
+              {
+                "id": "boxb",
+                "type": "custom:sketch",
+                "kind": "sketch",
+                "name": "Ink",
+                "color": "white",
+                "props": {
+                  "svg": "M0 0 L24 0 L24 24 L0 24 Z",
+                  "w": 41,
+                  "h": 41
+                },
+                "offset": {
+                  "x": -93,
+                  "y": 101
+                }
+              },
+              {
+                "id": "taskb",
+                "type": "text",
+                "name": "录音",
+                "color": "white",
+                "text": "录音",
+                "fontSize": 35,
+                "fontWeight": 700,
+                "maxWidth": 930,
+                "align": "center",
+                "offset": {
+                  "x": 4,
+                  "y": 101
+                }
+              },
+              {
+                "id": "tickb",
+                "type": "custom:sketch",
+                "kind": "sketch",
+                "name": "Ink",
+                "color": "yellow",
+                "props": {
+                  "svg": "M0 11 L10 22 L33 0",
+                  "w": 57,
+                  "h": 45
+                },
+                "offset": {
+                  "x": -86,
+                  "y": 96
+                }
+              },
+              {
+                "id": "done",
+                "type": "text",
+                "name": "完成了 2 件",
+                "color": "yellow",
+                "text": "完成了 2 件",
+                "fontSize": 44,
+                "fontWeight": 700,
+                "maxWidth": 930,
+                "align": "center",
+                "offset": {
+                  "x": 210,
+                  "y": 101
+                }
+              }
+            ]
+          }
+        ],
+        "transitionOut": {
+          "type": "crossfade"
+        },
+        "pacing": "crisp",
+        "font": "xiaolai"
+      }
+    ],
+    "subtitles": [
+      {
+        "id": "sub-1-1",
+        "startMs": 0,
+        "endMs": 6004,
+        "text": "忙了一整天，我的待办怎么一件也没少？"
+      },
+      {
+        "id": "sub-1-2",
+        "startMs": 6004,
+        "endMs": 13318,
+        "text": "早上九点，我列下了三件事。写稿、录音、剪片。"
+      },
+      {
+        "id": "sub-2-1",
+        "startMs": 15768,
+        "endMs": 20907,
+        "text": "中午，稿子写好了，声音也录完了。"
+      },
+      {
+        "id": "sub-2-2",
+        "startMs": 20907,
+        "endMs": 27084,
+        "text": "刚要剪片，又来了两件急活，改图、回信。"
+      },
+      {
+        "id": "sub-3-1",
+        "startMs": 29534,
+        "endMs": 35548,
+        "text": "晚上再看，还有三件没做，我一下就急了。"
+      },
+      {
+        "id": "sub-3-2",
+        "startMs": 35548,
+        "endMs": 41022,
+        "text": "可把打过的勾也算上，今天我完成了两件。"
+      }
+    ],
+    "showSubtitles": true,
+    "subtitleMode": "auto"
+  },
+  "format": "penova-project",
+  "exportedAt": "2026-12-28T07:39:55.196939Z"
+}

@@ -1,0 +1,13 @@
+success 0 ffmpeg 19152 exited, temp empty
+0 130 ffmpeg 20268 exited, temp empty
+success 0 ffmpeg 5060 exited, temp empty
+50 130 ffmpeg 3424 exited, temp empty
+success 0 ffmpeg 10428 exited, temp empty
+pipe 130 ffmpeg 5004 exited, temp empty
+success 0 ffmpeg 10428 exited, temp empty
+write 1 ffmpeg 25844 exited, temp empty
+success 0 ffmpeg 6392 exited, temp empty
+rename 1 ffmpeg 3324 exited, temp empty
+success 0 ffmpeg 1824 exited, temp empty
+render 1 ffmpeg 26772 exited, temp empty
+success 0 ffmpeg 26708 exited, temp empty

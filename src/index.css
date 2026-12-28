@@ -276,10 +276,7 @@ button {
 }
 
 .studio-canvas-hud {
-  position: absolute;
-  bottom: 12px;
-  right: 12px;
-  z-index: 15;
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -318,3 +315,90 @@ button {
   user-select: none;
   overflow: hidden;
 }
+
+/* The stage owns the remaining width. Long plugin names stay inside their selectors. */
+.studio-shell { height: 100dvh; }
+.studio-shell :is(select, input, textarea) { min-width: 0; }
+.studio-popover { max-height: calc(100dvh - 68px); overflow: auto; overflow-wrap: anywhere; }
+.studio-popover-item { flex-shrink: 0; }
+.theme-group, .layout-select, .stage-options > div { min-width: 0; }
+.theme-select, .layout-select select {
+  height: 26px; padding: 0 4px; border: 0; background: #101419;
+}
+.theme-select { width: 145px; }
+.layout-select { padding-left: 9px; flex: 0 1 164px; color: var(--accent); }
+.layout-select svg, .stage-options svg { flex-shrink: 0; }
+.layout-select select { color: var(--text-primary); }
+.wide-settings, .stage-options { display: flex; gap: 6px; min-width: 0; }
+.wide-settings .stage-options > div { max-width: 196px; }
+.compact-settings .stage-options {
+  left: 50%; transform: translateX(-50%); right: auto; padding: 10px;
+  width: min(290px, 100% - 20px); min-width: 0;
+  max-height: calc(100dvh - 120px);
+}
+.compact-settings .stage-options select { flex: 1; }
+.stage-actions {
+  display: flex; align-items: center; justify-content: center;
+  flex: none; gap: 14px; padding: 0 10px 6px;
+}
+.canvas-hint {
+  font-size: 11px; color: var(--text-secondary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.scene-strip select { max-width: 160px; }
+.canvas-tools { position: relative; }
+
+.studio-body aside { container-type: inline-size; }
+.sidebar-resize {
+  position: absolute; right: -4px; top: 0; bottom: 0; width: 8px;
+  cursor: col-resize; touch-action: none; z-index: 3;
+}
+.sidebar-resize:is(:focus-visible,:hover,:active) {
+  background: linear-gradient(to right, transparent 3px, var(--accent) 3px 5px, transparent 5px);
+}
+.script-pane:not([hidden]) { flex: 1; display: flex; min-height: 0; overflow-y: auto; }
+.script-pane > div { min-width: 0; }
+.script-pane > div > * { flex-shrink: 0; overflow-wrap: anywhere; }
+.script-pane .studio-code-editor { min-height: 150px; }
+aside [data-node-id] { overflow-wrap: anywhere; }
+aside [data-node-id] > div > div:first-child { scroll-margin-block: 10px; }
+@container (max-width: 320px) {
+  .sidebar-tabs button { padding-inline: 4px !important; gap: 3px; }
+  .sidebar-tabs svg { display: none; }
+}
+.timeline-status { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.speed-select { display: none; width: 72px; }
+footer > div:first-child { gap: 10px; white-space: nowrap; }
+footer > div:first-child > div:first-child { flex: none; }
+@media (max-width: 1100px) {
+  header .theme-select { width: 118px; }
+  header .preset-select { width: 142px !important; }
+  .timeline-status { display: none; }
+}
+@media (max-width: 950px) {
+  header .brand span,
+  header .theme-group span, header .aspect-label,
+  footer button > span { display: none; }
+  .speed-select { display: block; }
+  .speed-buttons { display: none; }
+  header .preset-select { width: 114px !important; }
+  .theme-select { max-width: 105px; }
+}
+@media (max-width: 790px) {
+  header .brand { display: none !important; }
+  .studio-shell header, .studio-shell footer { padding-inline: 7px !important; }
+  .studio-shell header, header > div { gap: 4px !important; }
+  header .preset-select, header .theme-select { max-width: 83px; }
+  header .studio-btn, footer .studio-btn { padding-inline: 6px; }
+  .canvas-tools button span { display: none; }
+  .canvas-hint { display: none !important; }
+}
+@media (max-height: 680px) {
+  .canvas-hint { display: none !important; }
+  .studio-shell footer { height: 72px !important; padding-block: 4px !important; }
+}
+.studio-shell[data-sidebar="false"] aside,
+.studio-shell[data-presenting="true"] :is(header, aside, .canvas-tools, .stage-actions, .scene-strip) {
+  display: none !important;
+}
+.studio-shell[data-presenting="true"] main { pointer-events: none; background: black !important; }

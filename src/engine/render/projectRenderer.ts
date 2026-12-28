@@ -218,13 +218,11 @@ export function renderProjectFrame(
       globalTMs
     );
     if (activeCue) {
-      const activeTheme =
-        evalState.kind === 'scene'
-          ? evalState.segment.scene.theme
-          : evalState.progress < 0.5
-          ? evalState.fromSegment.scene.theme
-          : evalState.toSegment.scene.theme;
-      drawSubtitleOverlay(ctx, width, height, activeCue.text, activeTheme);
+      const activeScene = evalState.kind === 'scene'
+        ? evalState.segment.scene
+        : (evalState.progress < 0.5 ? evalState.fromSegment : evalState.toSegment).scene;
+      drawSubtitleOverlay(ctx, width, height, activeCue.text, activeScene.theme,
+        layoutRegistry.get(activeScene.layoutMode)?.portraitCaptionY);
     }
   }
 }

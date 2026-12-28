@@ -10,15 +10,17 @@ description: >-
 
 # Penova Animation Skill (Self-Contained)
 
-This skill package is **100% self-contained**: it bundles Penova's headless engine, registries, built-in plugins, script codecs, and SVG exporters directly inside `./scripts/render-script.ts` with zero external repository or `node_modules` dependencies. You can copy `.agents/skills/penova-animation/` to any workspace and run it standalone.
+This skill package is self-contained for script checks and SVG output: it bundles Penova's headless engine, registries, built-in plugins, script codecs, and SVG exporters directly inside `./scripts/render-script.ts` with zero external repository or `node_modules` dependencies. You can copy `.agents/skills/penova-animation/` to any workspace and run it standalone.
 
 ---
 
 ## Workflow
 
-### Step 1: Plan the Storyboard (2–6 Scenes)
+### Step 1: Plan the storyboard
 
-Break the explanation into focused visual beats. Keep **4–7 vertices per diagram scene** so frames stay legible on both `16:9` (`1920x1080`) and `9:16` (`1080x1920`).
+For a new brief, use the [visual review worksheet](./references/VISUAL_REVIEW.md) before writing. Record the relationship, first object, action, evidence left on screen and spoken line for each scene. Start from the matching template when one fits.
+
+Identify the audience, target duration, language, aspect ratio and the one idea the viewer should retain. For a general lesson, start with the topic and omit Penova branding. Use a small number of related objects per scene. A single clear focal point can fill a scene. Keep colors and type consistent. Change the camera or layout only when it clarifies a new relationship.
 
 Choose the scene plugin combination that matches the pedagogical goal:
 
@@ -28,6 +30,7 @@ Choose the scene plugin combination that matches the pedagogical goal:
 | Central thesis branching out | `blueprint` or `chalkboard` | `mindmap` | `auto-follow` or `progressive-fit` | `chalkboard-eraser` |
 | Categorized architecture / layers | `blueprint` | `concept-graph` | `progressive-fit` | `crossfade` |
 | Long-form letter / narrative wrap-up | `letter-paper` | `document` | `pen-follow` | `page-turn` |
+| One conclusion, a two-way comparison or three stages | Choose a [paired template](references/STORYBOARDS.md) | `storyboard` | `static-overview` | `crossfade` |
 | Custom spatial sketch / mixed atoms | Any | `freeform` | `static-overview` | `crossfade` |
 
 Default choices if unspecified: `aspectRatio: 16:9`, `subtitles: auto`, `hand: hand-chalk`.
@@ -36,7 +39,7 @@ Default choices if unspecified: `aspectRatio: 16:9`, `subtitles: auto`, `hand: h
 
 Write a `.penova.md` file with optional project frontmatter followed by `=== scene ===` blocks:
 
-1. **Diagram scenes** (`flow-horizontal`, `flow-vertical`, `mindmap`, `concept-graph`, `freeform`):
+1. **Diagram scenes** (`flow-horizontal`, `flow-vertical`, `mindmap`, `concept-graph`, `freeform`, `storyboard`):
    - Optional scene metadata:
      - `spotlight: true` dims previously drawn steps while keeping the active node (and any annotated target) at full brightness, then restores everything during the outro.
      - `pacing: natural | crisp | deliberate | linear` controls drawing rhythm (fast-in/slow-out stroke dynamics, corner pauses, between-part breathing room, and 3-beat pen settle; defaults to `natural`).
@@ -49,7 +52,9 @@ Write a `.penova.md` file with optional project frontmatter followed by `=== sce
      - `[node:sketch] Name {color, icon: <iconName>, svg: "<path d...>", title: "Caption", w, h}`
      - `[node:code] Name {color, title: "file.ts", lines: "line1\\nline2", highlight: "2,4-5", highlightColor: yellow, w}`
      - `[node:chart] Name {color, title: "Metrics", values: "20,50,100", labels: "A,B,C", highlight: 2}` (or add `frames: "20,50,100 | 80,35,60", speed: 1.0` for post-draw statistical bar animation)
-     - `[node:wave] Name {color, title: "Fourier Series", fn: "sum(k, 1, 5, sin((2*k-1)*(x - 2*t)) / (2*k-1))"}` (or real-data scrolling `values: "12,18,42,38"`, or presets `type: sine|square|fourier|audio|ecg`, with optional `domain`, `yrange`, `speed`)
+     - `[node:wave] Name {color, title: "Fourier Series", fn: "sum(k, 1, 5, sin((2*k-1)*(x - 2*t)) / (2*k-1))"}` (or real-data scrolling `values: "12,18,42,38"`, or presets `type: sine|square|fourier|audio|ecg`, with optional `domain`, `yrange`, `speed`) Optional `source: auto|formula|data|preset` selects the active input without deleting the others. Omit it for automatic selection (`fn`, then `values`, then preset).
+     - `[node:orbit] Orbit {radius: 108, durationMs: 3200, waitForEnd: true, color: yellow}` draws a circle, then rotates the radius and marker clockwise once and holds. Use `durationMs: 0` for a still. Radius accepts 40–160 board units, duration accepts 0–12000 ms. Include `waitForEnd: true` for a full turn before the next step or outro. Missing or false preserves legacy timing. In groups each node starts after its own last stroke. The latest requested finish and the normal step pause overlap. Use a longer pause only for extra reading time.
+     - For a traveling curve use `[node:wave] Signal {source: formula, fn: "sin(x-t)", speed: 1, minPlayMs: 6600}`. This gives a full period at this speed. Choose a viewing window for loops (0–60000 ms, default 0, ignored at speed 0). The wave continues during remaining scene time. Formula input plots a curve only. See `one-turn.penova.md` and `traveling-wave.penova.md` in examples.
      - `[node:annotate] Name {style: circle|cross|highlight|underline|check, target: "Target Label or #id", label: "Callout", color: pink}` (zero-displacement overlay emphasis)
      - Built-in icon names: `browser`, `server`, `database`, `globe`, `lock`, `handshake`, `cpu`, `brain`, `spark`, `code`, `puzzle`, `user`, `document`, `rocket`, `lightbulb`, `cat`, `chart`, `gear`, `check`, `layers`
      - Generic custom plugin: `[node:<kind>] Name {color, <prop>: <val>, say: "..."}`
@@ -62,54 +67,33 @@ Write a `.penova.md` file with optional project frontmatter followed by `=== sce
 For full grammar details, escaping rules (`\|`, `\\n`, quoted strings), and custom cue blocks, read [SCRIPT_GRAMMAR.md](./references/SCRIPT_GRAMMAR.md).
 
 Use these local templates inside this skill as starting points:
-- [product-promo-showcase.penova.md](./examples/product-promo-showcase.penova.md) — high-impact 4-scene product promo blueprint (blueprints + live Fourier/data animations + RAG concept graph + KaiTi handwritten letter)
+- [product-brief.penova.md](./examples/product-brief.penova.md) — short Penova promo for a 35–60 second budget
+- [product-promo-showcase.penova.md](./examples/product-promo-showcase.penova.md) — extended regression showcase, roughly 90 seconds in the reference environment (blueprints + live Fourier/data animations + RAG concept graph + KaiTi handwritten letter)
 - [lesson-explainer.penova.md](./examples/lesson-explainer.penova.md) — 4-scene multi-layout curriculum explainer
 - [freeform-and-groups.penova.md](./examples/freeform-and-groups.penova.md) — frameless typography, nested `[group]` stacks, and free arrows
 
-### Step 3: Validate & Export Using the Bundled Runner
+### Step 3: Check against the installed runner
 
-Run the self-contained headless runner [render-script.ts](./scripts/render-script.ts) directly with Node (Node 22.6+/24/26+ supports `.ts` natively; use `npx tsx` on older Node versions):
+Run from the skill directory. Probe with `node ./scripts/render-script.ts --spec`. On Node 22.6–22.17 or an unknown .ts extension error on those releases, insert `--experimental-strip-types` immediately after `node` for every command. Use a compatible Node release if type stripping is unavailable. Inspect the actual registered IDs, aliases, defaults and examples before authoring.
 
-```bash
-# 1. Inspect the built-in plugin registry specification & syntax rules
-node ./scripts/render-script.ts --spec
+~~~sh
+node ./scripts/render-script.ts story.penova.md --check
+node ./scripts/render-script.ts story.penova.md ./preview --strict
+node ./scripts/render-script.ts story.penova.md --check --exporter=node-mp4
+node ./scripts/render-script.ts story.penova.md ./final --strict --exporter=node-mp4 --fps=30
+~~~
 
-# 2. Validate script + export .penova.json, .srt subtitles, and HD vector poster (.svg)
-node ./scripts/render-script.ts path/to/story.penova.md ./out
+- SVG and JSON need no additional packages. MP4 needs @napi-rs/canvas and FFmpeg on PATH. Verify FFmpeg availability separately. Use PENOVA_NODE_MODULES for an external module directory and --font-dir=<dir> for local font files. Use the same options at check and export time.
+- Check reads the script without writing output. Review parserWarnings, diagnostics, fontWarnings, scene intervals and durationMs. Exit 2 means resolve blocking issues. Exit 1 indicates a runner or input failure. Strict export blocks before rendering on parser warnings and error diagnostics. Unknown properties are retained with a warning. Confirm intended behavior before delivery. Do not silently substitute a missing plugin.
+- Measure duration for the intended exporter. If over budget, shorten repeated labels and omit secondary points before increasing speed. If under budget, show a useful example or leave time for reading. Recheck after edits. Avoid claiming frame-accurate agreement between different render backends.
+- In auto mode Wave selects a valid formula first, then numeric samples, then a preset. Select an explicit source when retaining inactive inputs. With fn, use x and t directly in the expression. The preset frequency and amplitude fields will not affect it. Leave visible time for motion after drawing. A curve does not typeset or animate individual equation symbols.
 
-# 3. Export MP4 directly without SVG or browser (requires @napi-rs/canvas + ffmpeg)
-node ./scripts/render-script.ts path/to/story.penova.md ./out --exporter=node-mp4 --fps=30
+### Step 4: Review the delivered files
 
-# 4. Export platform-agnostic SVG animation frames (.tar) when zero-dependency vector output is desired
-node ./scripts/render-script.ts path/to/story.penova.md ./out --exporter=svg-sequence-tar --fps=12
-```
+Keep the first script. After a strict export, follow the [timed frame review](./references/VISUAL_REVIEW.md#inspect-the-movie) on the actual movie. Log what you see before editing. Re-render and compare at the same events for at most two revision rounds. If the pixels are unavailable, mark visual review incomplete. Hand unresolved choices to the author.
 
-### Step 4: Quality Checklist, Promo Director Playbook & Anti-Patterns
+Use a fresh directory per version. Read every SRT cue as speech. Use say for narration, including any intentionally narrated decoration. Avoid duplicate names in links by using explicit IDs. Check the first point of focus, the moment drawing finishes, the overview, and transitions. Inspect the actual movie for clipping and caption sync. An SVG poster alone cannot verify motion. Report any untested output. Keep the editable source and deliver the matching JSON and SRT from the final export.
 
-#### Promo & Explainer Director Playbook (How to Make Videos Feel Alive, Not Slide-Like)
-1. **Product Protagonist Rule & Core Identity (CRITICAL)**:
-   - When making a **product promo** (e.g., for Penova), **the product MUST remain the protagonist from second 0 onward**. Never spend 80% of the video teaching an unrelated domain lesson (e.g. a 50-second Redis cache or SQL tutorial) and only mention Penova in the final 10 seconds!
-   - Any concrete technical example (code snippet, Fourier wave, RAG diagram, metrics chart) is a **5–8s proof beat** demonstrating *"write script -> Penova draws & animates it"*, NOT a standalone CS lecture.
-   - **Never undersell Penova as "just 4 themes"**: Built-in themes, layouts, hands, and widgets are only the starting point — Penova's real soul is its **9-registry headless customizable engine** (`Presentation`, `Layout`, `Shape`, `SceneNode`, `GlyphProvider`, `Hand`, `Camera`, `Transition`, `Export`). Explicitly highlight full-stack customizability (e.g., registering bespoke dynamic nodes via `sceneNodeRegistry.register(...)`, custom brushes/layouts/exporters).
-2. **Show, Don't Tell (Zero-Placeholder Rule)**:
-   - **Never** repeat empty 2-word toys across scenes (`提问 -> 验证`, `A -> B`, `Step 1 -> Step 2`), dummy bar charts (`甲 20 / 乙 40`), 2-line dummy code (`explain(topic)`), or defensive on-screen disclaimers (`示例数据 · 非性能对比`, `配置摘录，非完整脚本`).
-   - Always prove capabilities through **concrete, recognizable micro-examples** (e.g. `[node:wave]` with `type: fourier, harmonics: 5, freq: 1.5` for progressive Fourier convergence with ideal square-wave guide, or smooth `fn:` with `x`/`t`, `[node:chart]` with `frames:`, or a crisp 4-node architecture flow).
-3. **Keep Penova's Tactile Identity, Clean Annotations & Audio**:
-   - Default to `hand: hand-chalk` (avoid `tip-only` everywhere), active camera tracking (`auto-follow`, `progressive-fit`, `pen-follow`), and tactile transitions (`chalkboard-eraser`, `page-turn`). Do not reduce the board to static `freeform` slides with hard `cut` transitions across every scene.
-   - Pair `spotlight: true` with `[node:annotate]` + `icon:`/`[group]` structure so each board grows organically on screen with clear visual hierarchy. When annotating wide `[node:chart]` or `[node:wave]` widgets, prefer `style: underline` (or `style: circle, pad: 22`) so the ellipse clears bottom axis labels. When TTS voiceover tools are available, synthesize & mux spoken narration rather than shipping a 60s silent video.
-4. **Skip Off-Topic Hand-Coded SVG Art**:
-   - Never burn effort computing hundreds of raw SVG path coordinates for unrelated illustrations (leaves, trees, buildings). Use Penova's structured boards, icons, `[node:wave]` dynamic formulas/data, `[node:chart]` dynamic frames, and `font: kaiti-stroke` / `wenkai` stroke penmanship to let the product sell itself.
-5. **Fast Visual Alignment (Anti-Thrash Workflow)**:
-   - Keep promos tight: **3–5 scenes, ~35–60s total**, exported at **`--fps=30`** for smooth motion. Before doing multi-round internal self-audits or full TTS dubbing, render a 1-image multi-scene keyframe contact sheet and align composition & copy with the user early.
+### Optional: Penova product promos only
 
-#### Checklist & Hard Anti-Patterns
-
-1. Verify zero parser warnings from [render-script.ts](./scripts/render-script.ts) — no unknown colors, shapes, or plugins.
-2. Verify every connected label matches its node declaration (use `#id` whenever two nodes share a label or contain `:`, `|`, or `->`).
-3. Include `{say: "..."}` narration cues on key nodes when `subtitles: auto` is enabled so subtitles read as natural spoken sentences.
-4. Include `{pause: 600..1500}` after dense visual reveals (or `{pause: 1500}` on dynamic `[node:wave]`/`[node:chart]` payoffs) so viewers have time to appreciate the motion before the camera pans away.
-
-Avoid these common anti-patterns when producing multi-scene explainers or video renders:
-
-- **Do NOT lock every scene to `chalkboard` + `flow-horizontal` + `camera: static-overview`** (nor `freeform` + `tip-only` + `cut`): Vary `theme` (`chalkboard`, `blueprint`, `whiteboard`, `letter-paper`), `layout` (`mindmap`, `concept-graph`, `flow-vertical`, `freeform`, `document`), and `camera` (`auto-follow` / `progressive-fit` / `pen-follow`) across scenes so the explainer feels alive rather than identical slide rows.
-- **Do NOT replace Penova's handwriting font with industrial sans-serif (e.g. `Noto Sans`) or inject static PPT header overlays**: Preserve the handwritten feel (`LXGW WenKai` / `KaiTi` / `Segoe Print`) when rasterizing SVGs to PNG/MP4, and use `subtitles: auto` + scene framing instead of pasting static slide chrome on top of the board.
+Open on a concrete Penova result, then show how a script produced it. Prefer a short visual proof over a feature inventory. Keep the product visible in the story and avoid unrelated lectures. A 35–60 second brief can use the two-scene short example. Reserve the longer showcase for requests that need more detail. Never impose these product-specific rules on ordinary explainers.

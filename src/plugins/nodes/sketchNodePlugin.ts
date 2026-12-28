@@ -100,6 +100,8 @@ export const sketchNodePlugin: SceneNodePlugin = {
   snippet:
     '[node:sketch] Art {color: pink, icon: rocket, caption: "Hand-Drawn"}',
   propFields: sketchProps.fields,
+  primaryTextKey: 'caption',
+  primaryTextFallback: () => '',
   measure(node, ctx) {
     const explicitW = sketchProps.readField(node.props, 'width');
     const explicitH = sketchProps.readField(node.props, 'height');

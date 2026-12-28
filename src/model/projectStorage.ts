@@ -1,3 +1,5 @@
+import { isSceneFontPreset } from '../engine/render/fonts';
+import { isPacingPreset, PACING_PRESETS } from '../engine/timeline/pacing';
 import { cloneProject, LessonProject, SubtitleCue } from './project';
 import {
   ChalkColor,
@@ -348,6 +350,14 @@ function normalizeScene(
         ? raw.handStyle
         : 'hand-chalk',
     nodes,
+    font: typeof raw.font === 'string' && isSceneFontPreset(raw.font) ? raw.font : undefined,
+    spotlight: typeof raw.spotlight === 'boolean' ? raw.spotlight : undefined,
+    pacing: typeof raw.pacing === 'string' && isPacingPreset(raw.pacing)
+      ? raw.pacing
+      : isRecord(raw.pacing)
+        ? Object.fromEntries(Object.entries(raw.pacing).filter(([key, value]) =>
+            Object.hasOwn(PACING_PRESETS.natural, key) && finiteNumber(value) !== undefined))
+        : undefined,
     customSteps: normalizeCustomSteps(raw.customSteps),
     transitionOut: isRecord(raw.transitionOut) &&
       typeof raw.transitionOut.type === 'string'
@@ -441,6 +451,8 @@ export function parseProjectFromJson(raw: string): {
     aspectRatio,
     scenes,
     subtitles,
+    subtitleMode: candidate.subtitleMode === 'auto' || candidate.subtitleMode === 'custom' ||
+      candidate.subtitleMode === 'off' ? candidate.subtitleMode : undefined,
     showSubtitles:
       typeof candidate.showSubtitles === 'boolean'
         ? candidate.showSubtitles

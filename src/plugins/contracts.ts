@@ -119,6 +119,8 @@ export interface ComputedLayout {
 }
 
 export interface SceneTextCodec {
+  /** Omit if this format has no safe way to append a node to the current draft. */
+  appendNode?(text: string, scene: LessonScene, node: SceneNode): string;
   id: string;
   label: string;
   hintTitle: string;
@@ -187,6 +189,10 @@ export type LayoutIconKind =
   | 'freeform';
 
 export interface LayoutPlugin {
+  /** Minimum opacity of previous steps while spotlight is active. */
+  spotlightFloor?: number;
+  /** Normalized vertical centre of portrait captions. Omit to keep the standard placement. */
+  portraitCaptionY?: number;
   id: string;
   name: string;
   category: 'basic' | 'diagram';
@@ -427,6 +433,7 @@ export interface EvaluatedPenSnapshot {
 }
 
 export interface EvaluatedSceneSnapshot {
+  portraitCaptionY?: number;
   kind: 'scene';
   sceneId: string;
   title: string;
@@ -511,6 +518,8 @@ export interface SceneNodeTextLineInput {
 }
 
 export interface SceneNodeCompileHelpers {
+  /** Minimum time after this node's final item. Overlaps sibling drawing and step pause. */
+  requestMinPlayMs?(ms: number): void;
   theme: ThemeId;
   fontFamily: string;
   pushStroke(
@@ -522,7 +531,15 @@ export interface SceneNodeCompileHelpers {
   pushTextLine(input: SceneNodeTextLineInput): void;
 }
 
+export interface PropIssue {
+  key: string;
+  severity: 'warning' | 'error';
+  message: string;
+}
+
 export interface SceneNodePlugin {
+  validateProps?(node: CustomSceneNode): PropIssue[];
+  usage?: string;
   id: string;
   name: string;
   defaultName?: string;
@@ -530,6 +547,11 @@ export interface SceneNodePlugin {
   defaultProps?: Record<string, string | number | boolean>;
   snippet?: string;
   propFields?: readonly PropFieldDescriptor[];
+  /** Canonical string field containing the visible text, independent of the outline name. */
+  primaryTextKey?: string;
+  /** Display fallback for imported nodes without an explicit primary field. */
+  primaryTextFallback?(node: CustomSceneNode): string;
+  advancedKeys?: readonly string[];
   isOverlay?: boolean;
   compose?(node: CustomSceneNode): SceneNode;
   measure?(

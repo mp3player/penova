@@ -149,19 +149,32 @@ const META_UI_HINTS = {
   },
   say: {
     compact: true,
-    span: 1 as const,
+    span: 2 as const,
     placeholderKey: 'inspector.nodeSayLabel' as MessageKey,
   },
   pause: {
     compact: true,
-    hideLabel: true,
-    span: 1 as const,
+    span: 2 as const,
     placeholderKey: 'inspector.nodePauseLabel' as MessageKey,
     labelKey: 'inspector.nodePauseLabel' as MessageKey,
   },
 };
 
 export function registerCoreNodeUiExtensions(): void {
+  studioNodeUiRegistry.register({
+    id: 'orbit',
+    fieldHints: {
+      durationMs: { span: 2, labelKey: 'inspector.turnDuration' },
+      waitForEnd: { span: 2, labelKey: 'inspector.waitForTurn' },
+      radius: { span: 2, labelKey: 'inspector.orbitRadius' },
+    },
+  }, { override: true });
+  studioNodeUiRegistry.register({
+    id: 'wave',
+    fieldHints: {
+      minPlayMs: { span: 2, labelKey: 'inspector.minPlayMs' },
+    },
+  }, { override: true });
   studioNodeUiRegistry.register(
     {
       id: 'core:text',
@@ -366,6 +379,8 @@ export interface ResolvedNodeSchemaBinding {
   badgeText?: string;
   fields: readonly PropFieldDescriptor[];
   pluginFields: readonly PropFieldDescriptor[];
+  primaryTextKey?: string;
+  advancedKeys?: readonly string[];
   fieldDefaults?: Record<string, string | number | boolean | undefined>;
   fallbackHints?: Record<string, StudioFieldUiHint>;
   explicitValues: PropValuesMap;
@@ -376,7 +391,7 @@ export interface ResolvedNodeSchemaBinding {
     value: string | number | boolean | undefined
   ): SceneNode;
   reset(node: SceneNode, key: string): SceneNode;
-  showRawProps: boolean;
+
   hasPluginSchema: boolean;
 }
 
@@ -521,7 +536,6 @@ export function resolveNodeSchemaBinding(
             ? undefined
             : textNodeSchema.fields.find((f) => f.key === key)?.default
         ),
-      showRawProps: false,
       hasPluginSchema: false,
     };
   }
@@ -595,7 +609,6 @@ export function resolveNodeSchemaBinding(
             ? undefined
             : shapeNodeSchema.fields.find((f) => f.key === key)?.default
         ),
-      showRawProps: false,
       hasPluginSchema: false,
     };
   }
@@ -735,7 +748,6 @@ export function resolveNodeSchemaBinding(
           key,
           connectorNodeSchema.fields.find((f) => f.key === key)?.default
         ),
-      showRawProps: false,
       hasPluginSchema: false,
     };
   }
@@ -839,7 +851,6 @@ export function resolveNodeSchemaBinding(
             key,
             cardGroupSchema.fields.find((f) => f.key === key)?.default
           ),
-        showRawProps: false,
         hasPluginSchema: false,
       };
     }
@@ -892,7 +903,6 @@ export function resolveNodeSchemaBinding(
           key,
           plainGroupSchema.fields.find((f) => f.key === key)?.default
         ),
-      showRawProps: false,
       hasPluginSchema: false,
     };
   }
@@ -911,6 +921,7 @@ export function resolveNodeSchemaBinding(
 
   const fallbackHints: Record<string, StudioFieldUiHint> = {
     $name: {
+      labelKey: 'inspector.nodeName',
       compact: true,
       span: 1,
       placeholderKey: 'inspector.customNamePlaceholder',
@@ -920,6 +931,14 @@ export function resolveNodeSchemaBinding(
     $say: META_UI_HINTS.say,
     $pause: META_UI_HINTS.pause,
   };
+  // Pair primary dimension fields; plugin-specific controls still take precedence.
+  if (['width', 'height'].every(key =>
+    !plugin?.advancedKeys?.includes(key) &&
+    pluginFields.some(field => field.key === key && field.type === 'number')
+  )) {
+    fallbackHints.width = { span: 1, compact: true, labelKey: 'inspector.width' };
+    fallbackHints.height = { span: 1, compact: true, labelKey: 'inspector.height' };
+  }
 
   const explicitValues: PropValuesMap = {
     $name: node.name,
@@ -932,7 +951,9 @@ export function resolveNodeSchemaBinding(
     for (const f of pluginFields) {
       const val = readPropBySchema(pluginFields, node.props, f.key);
       explicitValues[f.key] = val;
-      resolvedValues[f.key] = val !== undefined ? val : f.default;
+      resolvedValues[f.key] = val ?? (plugin?.primaryTextKey === f.key
+        ? plugin.primaryTextFallback?.(node) ?? f.default
+        : f.default);
     }
   }
 
@@ -965,6 +986,8 @@ export function resolveNodeSchemaBinding(
     uiId: kind,
     badgeText: tr('inspector.customKindBadge', { kind }),
     fields: combinedFields,
+    primaryTextKey: plugin?.primaryTextKey,
+    advancedKeys: plugin?.advancedKeys,
     pluginFields,
     fallbackHints,
     explicitValues,
@@ -978,24 +1001,29 @@ export function resolveNodeSchemaBinding(
       const pluginDef = pluginFields.find((f) => f.key === key)?.default;
       return writeCustom(curr, key, pluginDef);
     },
-    showRawProps: true,
     hasPluginSchema: pluginFields.length > 0,
   };
 }
 
-export function readInlineNodeText(node: SceneNode): string {
+export function inlineTextKey(binding: ResolvedNodeSchemaBinding): string | undefined {
+  const key = studioNodeUiRegistry.get(binding.uiId)?.inlineEditPropKey ?? binding.primaryTextKey;
+  return binding.fields.find(f => f.key === key && f.type === 'string' &&
+    (!f.when || f.when(binding.resolvedValues)))?.key;
+}
+
+export function readInlineNodeText(node: SceneNode): string | null {
   const binding = resolveNodeSchemaBinding(node, {
     supportsGroups: false,
     topVertices: [],
   });
-  const propKey = studioNodeUiRegistry.get(binding.uiId)?.inlineEditPropKey;
+  const propKey = inlineTextKey(binding);
   if (propKey) {
     const val = binding.explicitValues[propKey] ?? binding.resolvedValues[propKey];
     if (typeof val === 'string') {
       return val;
     }
   }
-  return node.name;
+  return isCustomSceneNode(node) && !propKey ? null : node.name;
 }
 
 export function writeInlineNodeText(
@@ -1009,9 +1037,9 @@ export function writeInlineNodeText(
     supportsGroups: false,
     topVertices,
   });
-  const propKey = studioNodeUiRegistry.get(binding.uiId)?.inlineEditPropKey;
+  const propKey = inlineTextKey(binding);
   if (propKey) {
     return binding.write(node, propKey, trimmed);
   }
-  return { ...node, name: trimmed };
+  return isCustomSceneNode(node) ? node : { ...node, name: trimmed };
 }

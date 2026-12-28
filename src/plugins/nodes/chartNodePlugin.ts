@@ -17,6 +17,7 @@ import { clipRayToRect } from '../shapes/clipHelpers';
 const chartProps = defineProps({
   title: prop.string({ default: 'Growth', description: 'Chart title' }),
   values: prop.string({
+    when: v => !String(v.frames ?? '').trim(),
     default: '22,48,76,100',
     description: 'Comma-separated bar values',
   }),
@@ -37,6 +38,7 @@ const chartProps = defineProps({
       'Optional pipe-separated data snapshots for post-draw bar animation, e.g. "20,45,75,100 | 60,85,40,90"',
   }),
   speed: prop.number({
+    when: v => String(v.frames ?? '').includes('|'),
     default: 1.0,
     min: 0,
     max: 6,
@@ -122,6 +124,9 @@ export const chartNodePlugin: SceneNodePlugin = {
   snippet:
     '[node:chart] Speed {color: orange, title: "Growth", values: "20,45,75,100", labels: "Q1,Q2,Q3,Q4", highlight: 3}',
   propFields: chartProps.fields,
+  primaryTextKey: 'title',
+  primaryTextFallback: node => node.name || 'Metrics',
+  advancedKeys: ['width', 'height'],
   measure(node, ctx) {
     const explicitW = chartProps.readField(node.props, 'width');
     const explicitH = chartProps.readField(node.props, 'height');

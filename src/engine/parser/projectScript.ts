@@ -1,3 +1,5 @@
+import { isCustomSceneNode, resolveCustomNodeKind, SceneNode } from '../../model/scene';
+import { readPropBySchema } from '../../sdk/propSchema';
 import { createProjectFromScene, LessonProject, SubtitleCue } from '../../model/project';
 import {
   AspectRatio,
@@ -35,6 +37,68 @@ export interface ParseProjectScriptResult {
   project: LessonProject;
   warnings: string[];
   autoSubtitles: boolean;
+  diagnostics: ScriptDiagnostic[];
+  parserWarnings: string[];
+}
+
+export interface ScriptDiagnostic {
+  scene: number;
+  nodeId: string;
+  kind: string;
+  key: string;
+  severity: 'warning' | 'error';
+  message: string;
+}
+
+// Inspect resolved values without rewriting the source, including extension keys.
+export function diagnoseSceneNodes(scenes: readonly LessonScene[]): ScriptDiagnostic[] {
+  const result: ScriptDiagnostic[] = [];
+  function visit(node: SceneNode, scene: number): void {
+    if (node.type === 'group') {
+      node.children.forEach(child => visit(child, scene));
+      return;
+    }
+    if (!isCustomSceneNode(node)) return;
+    const kind = resolveCustomNodeKind(node);
+    const plugin = sceneNodeRegistry.get(kind);
+    const props = node.props ?? {};
+    function report(key: string, severity: ScriptDiagnostic['severity'], message: string) {
+      const input = Object.hasOwn(props, key) ? '=' + JSON.stringify(props[key]) : '';
+      result.push({scene, nodeId: node.id, kind, key, severity,
+        message: `Scene ${scene} [node:${kind}#${node.id}] ${key}${input}: ${message}`});
+    }
+    if (!plugin) {
+      report('kind', 'error', 'Unregistered node. Install the plugin or select a kind from --spec.');
+      return;
+    }
+    const fields = plugin.propFields;
+    if (fields) {
+      for (const [key, raw] of Object.entries(props)) {
+        const field = fields.find(f => f.key === key || f.aliases?.includes(key));
+        if (!field) {
+          report(key, 'warning', 'Unknown property retained. Check spelling against --spec.');
+          continue;
+        }
+        if (raw === undefined) continue;
+        const value = readPropBySchema(fields, props, field.key);
+        const effective = value ?? field.default;
+        const invalid = (value === undefined && raw !== '') ||
+          (field.type === 'number' && raw !== '' && Number(raw) !== effective);
+        if (invalid) {
+          const expected = field.enumValues?.join(' | ') ?? (field.type === 'number'
+            ? `number [${field.min ?? '-inf'}..${field.max ?? 'inf'}]` : field.type);
+          report(key, 'error', `Expected ${expected}. Effective value: ${JSON.stringify(effective) ?? 'unset'}.`);
+        }
+      }
+    }
+    for (const issue of plugin.validateProps?.(node) ?? []) {
+      const field = fields?.find(f => f.key === issue.key);
+      const key = [issue.key, ...(field?.aliases ?? [])].find(k => Object.hasOwn(props, k));
+      report(key ?? issue.key, issue.severity, issue.message);
+    }
+  }
+  scenes.forEach((s, i) => s.nodes.forEach(n => visit(n, i + 1)));
+  return result;
 }
 
 const SCENE_HEADER_REGEX = /^===\s*scene(?::\s*(.+?))?\s*===$/i;
@@ -486,13 +550,23 @@ export function parseProjectScript(
     };
   }
 
-  return { project, warnings, autoSubtitles };
+  project.subtitleMode = customSubtitles.length ? 'custom' : autoSubtitles ? 'auto' : 'off';
+  const diagnostics = diagnoseSceneNodes(scenes);
+  return {
+    project, diagnostics, parserWarnings: warnings,
+    warnings: [...warnings, ...diagnostics.map(d => d.message)],
+    autoSubtitles: project.subtitleMode === 'auto',
+  };
 }
 
 export function serializeProjectScript(project: LessonProject): string {
   const existingSubtitles = project.subtitles ?? [];
   let subtitleMode: 'auto' | 'custom' | 'off' = 'off';
-  if (existingSubtitles.length > 0) {
+  if (project.subtitleMode === 'auto') {
+    subtitleMode = 'auto';
+  } else if (project.subtitleMode === 'custom' && existingSubtitles.length) {
+    subtitleMode = 'custom';
+  } else if (existingSubtitles.length > 0) {
     const autoCues = generateAutoSubtitles(compileProjectTimeline(project));
     const matchesAuto =
       autoCues.length === existingSubtitles.length &&
@@ -599,14 +673,15 @@ export function generateScriptSpec(): string {
     '# Penova Declarative Project Script Specification (.penova.md)',
     '',
     'This specification is dynamically generated from Penova’s active plugin registries.',
-    'Any script following this format compiles directly into plugins, scenes, animations, and 1080P video.',
+    'Use --check with the intended exporter to verify the scene timings, resources and field values.',
     '',
     '## 1. Document Structure',
     '',
-    '- Optional top frontmatter (`--- ... ---`): `title`, `aspectRatio` (`16:9` | `9:16`), `subtitles` (`auto` | `off`).',
+    '- Optional top frontmatter (`--- ... ---`): `title`, `aspectRatio` (`16:9` | `9:16`), `subtitles` (`auto` | `custom` | `off`).',
     '- Divide scenes with `=== scene ===` (or `=== scene: Scene Title ===`).',
-    '- Each scene starts with optional `key: value` metadata lines (`title`, `theme`, `layout`, `camera`, `hand`, `transition`, `spotlight`: `true` | `false`, `pacing`: `natural` | `crisp` | `deliberate` | `linear`, `font`: `theme-default` | `xiaolai` | `marker` | `kuaile` | `longcang` | `blueprint-hand` | `wenkai`), terminated by `---`, followed by the scene body formatted for that `layout`’s `textCodec`.',
+    '- Each scene starts with optional `key: value` metadata lines (`title`, `theme`, `layout`, `camera`, `hand`, `transition`, `spotlight`: `true` | `false`, `pacing`: `natural` | `crisp` | `deliberate` | `linear`, `font`: `theme-default` | `xiaolai` | `marker` | `kuaile` | `longcang` | `blueprint-hand` | `wenkai` | `kaiti-stroke`), terminated by `---`, followed by the scene body formatted for that `layout`’s `textCodec`.',
     '',
+    '- Time units: pause and transitionDuration are milliseconds. Positions and dimensions use canvas coordinates (px).',
     '## 2. Currently Registered Plugins (Valid IDs)',
     '',
     `- **theme**: ${themes.map((t) => `\`${t.id}\` (${t.name})`).join(', ')}`,
@@ -627,16 +702,28 @@ export function generateScriptSpec(): string {
                     f.min !== undefined || f.max !== undefined
                       ? ` [${f.min ?? ''}..${f.max ?? ''}]`
                       : '';
-                  return `\`${f.key}\`: ${f.type}${fmt}${range}`;
-                })
-                .join(', ');
-              return `  - \`[node:${sn.id}]\` props: ${fieldsSummary}`;
+                  return [
+                    `\`${f.key}\`: ${f.type}${fmt}${range}`,
+                    f.enumValues?.join(' | '),
+                    f.default !== undefined ? 'default=' + JSON.stringify(f.default) : '',
+                    f.step !== undefined ? 'step=' + f.step : '',
+                    f.aliases?.length ? 'aliases=' + f.aliases.join('/') : '',
+                    f.description,
+                  ].filter(Boolean).join(' ');
+                }).join('\n    - ');
+              return [
+                `  - \`[node:${sn.id}]\` props:\n    - ${fieldsSummary}`,
+                sn.usage && '    Usage: ' + sn.usage,
+                sn.snippet && '    Example: ' + sn.snippet,
+              ].filter(Boolean).join('\n');
             }),
         ]
       : []),
     `- **camera**: ${cameras.map((c) => `\`${c.id}\` (${c.name})`).join(', ')}`,
     `- **hand**: ${hands.map((h) => `\`${h.id}\` (${h.name})`).join(', ')}`,
     `- **transition**: ${transitions.map((tr) => `\`${tr.id}\` (${tr.name})`).join(', ')}`,
+    '',
+    '- With storyboard and static-overview, position objects by their centres relative to the frame centre (880×480 landscape or 480×880 portrait). Use separate compositions per ratio. Keep captions clear.',
     '',
     '## 3. Registered Layout Script Formats (`SceneTextCodec`)',
     '',

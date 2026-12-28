@@ -1,3 +1,4 @@
+import { fontFallbackWarnings } from '../engine/render/fonts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AspectRatio,
@@ -34,13 +35,14 @@ import {
 } from '../model/projectStorage';
 import { writeInlineNodeText } from '../studio/nodeSchemas';
 import { getPresetProjects } from '../model/presets';
+import { studioPresets, changeProjectRatio } from '../studio/storyTemplates';
 import { Locale, useI18n } from '../i18n';
 import {
   clearSceneCompileCache,
   compileProjectTimeline,
   evaluateProjectAt,
 } from '../engine/timeline/projectTimeline';
-import { serializeSubtitlesToSrt } from '../engine/subtitle/subtitleEngine';
+import { generateAutoSubtitles, serializeSubtitlesToSrt } from '../engine/subtitle/subtitleEngine';
 import {
   parseProjectScript,
   serializeProjectScript,
@@ -52,6 +54,7 @@ import { clearGlyphCache } from '../engine/sketch/textStrokes';
 import { safeFilename } from '../plugins/exporters/helpers';
 
 export interface UseProjectWorkspaceParams {
+  presenting: boolean;
   tMs: number;
   setTMs: React.Dispatch<React.SetStateAction<number>>;
   tMsRef: React.MutableRefObject<number>;
@@ -83,6 +86,7 @@ function isUnmodifiedPreset(
 }
 
 export function useProjectWorkspace({
+  presenting,
   tMs,
   setTMs,
   tMsRef,
@@ -98,7 +102,7 @@ export function useProjectWorkspace({
   const [history, setHistory] = useState<HistoryState<LessonProject>>(() =>
     createHistory(initialDraft ?? cloneProject(getPresetProjects(locale)[0]))
   );
-  const project = history.present;
+  const sourceProject = history.present;
   const [activeSceneIndex, setActiveSceneIndex] = useState(0);
   const prevLocaleRef = useRef<Locale>(locale);
 
@@ -110,16 +114,16 @@ export function useProjectWorkspace({
 
   const safeSceneIndex = Math.min(
     activeSceneIndex,
-    Math.max(0, project.scenes.length - 1)
+    Math.max(0, sourceProject.scenes.length - 1)
   );
-  const activeScene = project.scenes[safeSceneIndex];
+  const activeScene = sourceProject.scenes[safeSceneIndex];
 
   const activeSceneIndexRef = useRef(safeSceneIndex);
   activeSceneIndexRef.current = safeSceneIndex;
 
   const [fontVersion, setFontVersion] = useState(0);
-  const sceneFontKey = project.scenes.map((s) => s.font ?? '').join('|');
-  const hasVectorKaitiScene = project.scenes.some(
+  const sceneFontKey = sourceProject.scenes.map((s) => s.font ?? '').join('|');
+  const hasVectorKaitiScene = sourceProject.scenes.some(
     (s) => s.font === 'kaiti-stroke'
   );
 
@@ -140,44 +144,47 @@ export function useProjectWorkspace({
     };
   }, [hasVectorKaitiScene]);
 
+  const [loadedFontKey, setLoadedFontKey] = useState('');
   useEffect(() => {
-    if (typeof document === 'undefined' || !('fonts' in document)) return;
-    const families = new Set<string>();
-    for (const scene of project.scenes) {
-      if (!scene.font || scene.font === 'theme-default') continue;
-      for (const fam of getSceneFontPresetOption(scene.font).loadFamilies) {
-        families.add(fam);
-      }
+    const presets = sceneFontKey.split('|').map(id => ({ font: id as LessonScene['font'] }));
+    const families = [...new Set(presets.flatMap(s => getSceneFontPresetOption(s.font).loadFamilies))];
+    if (!families.length || typeof document === 'undefined' || !document.fonts) {
+      setLoadedFontKey(sceneFontKey);
+      return;
     }
-    if (families.size === 0) return;
-
     let cancelled = false;
-    const tasks: Promise<FontFace[]>[] = [];
-    for (const fam of families) {
-      tasks.push(document.fonts.load(`400 20px "${fam}"`, '永Aa'));
-      tasks.push(document.fonts.load(`700 20px "${fam}"`, '永Aa'));
-    }
-    Promise.all(tasks)
-      .then(() => {
-        if (cancelled) return;
-        clearGlyphCache();
-        clearSceneCompileCache();
-        setFontVersion((v) => v + 1);
-      })
-      .catch(() => {
-        // Ignore font load errors and rely on fallback family
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [sceneFontKey, project.scenes]);
+    const available = new Set<string>();
+    Promise.allSettled(families.map(async fam => {
+      const faces = await Promise.all([400, 700].map(weight =>
+        document.fonts.load(`${weight} 20px "${fam}"`, '永Aa')));
+      if (faces.every(list => list.length)) available.add(fam);
+    })).then(() => {
+      if (cancelled) return;
+      const warnings = fontFallbackWarnings(presets, available);
+      if (warnings.length) {
+        console.warn(warnings.join('\n'));
+        showToast(t('toast.fontFallback', {
+          fonts: families.filter(f => !available.has(f)).join(', '),
+        }));
+      }
+      clearGlyphCache();
+      clearSceneCompileCache();
+      setFontVersion(v => v + 1);
+      setLoadedFontKey(sceneFontKey);
+    });
+    return () => { cancelled = true; };
+  }, [sceneFontKey, showToast, t]);
 
   const compiledTimelineBase = useMemo(
-    () => compileProjectTimeline(project),
+    () => compileProjectTimeline(sourceProject),
     // Subtitle edits must not trigger layout or timeline recompilation
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [project.id, project.title, project.aspectRatio, project.scenes, fontVersion]
+    [sourceProject.id, sourceProject.title, sourceProject.aspectRatio, sourceProject.scenes, fontVersion]
   );
+
+  const project = useMemo(() => sourceProject.subtitleMode === 'auto'
+    ? { ...sourceProject, subtitles: generateAutoSubtitles(compiledTimelineBase) }
+    : sourceProject, [sourceProject, compiledTimelineBase]);
 
   const compiledProject = useMemo(
     () => ({ ...compiledTimelineBase, project }),
@@ -210,17 +217,20 @@ export function useProjectWorkspace({
     []
   );
 
+  // Edits, including undo/redo, keep the inspector open while its target still exists.
+  useEffect(() => {
+    setSelectedNodeId(id => id && findNodeById(activeScene.nodes, id) ? id : null);
+  }, [activeScene.nodes, setSelectedNodeId]);
+
   const handleUndo = useCallback(() => {
     lastCoalesceRef.current = { key: null, at: 0 };
-    setSelectedNodeId(null);
     setHistory((prev) => undoHistory(prev));
-  }, [setSelectedNodeId]);
+  }, []);
 
   const handleRedo = useCallback(() => {
     lastCoalesceRef.current = { key: null, at: 0 };
-    setSelectedNodeId(null);
     setHistory((prev) => redoHistory(prev));
-  }, [setSelectedNodeId]);
+  }, []);
 
   // Auto-save working project draft cleanly to localStorage
   useEffect(() => {
@@ -255,7 +265,7 @@ export function useProjectWorkspace({
   // Automatically track active scene when playback or scrubbing enters a different scene segment
   useEffect(() => {
     if (
-      evalState.kind === 'scene' &&
+      !presenting && evalState.kind === 'scene' &&
       evalState.sceneIndex !== activeSceneIndexRef.current &&
       evalState.sceneIndex < project.scenes.length &&
       pendingSceneSeekRef.current === null
@@ -263,10 +273,11 @@ export function useProjectWorkspace({
       setActiveSceneIndex(evalState.sceneIndex);
       setSelectedNodeId(null);
     }
-  }, [evalState, project.scenes.length, setSelectedNodeId]);
+  }, [evalState, presenting, project.scenes.length, setSelectedNodeId]);
 
   const updateActiveScene = useCallback(
     (updater: (prev: LessonScene) => LessonScene) => {
+      setIsPlaying(false);
       commitProject((prevProj) => {
         const idx = Math.min(
           activeSceneIndexRef.current,
@@ -318,7 +329,7 @@ export function useProjectWorkspace({
     presetId: string,
     options?: { clearDraft?: boolean }
   ) => {
-    const found = getPresetProjects(locale).find((p) => p.id === presetId);
+    const found = studioPresets(locale, project.aspectRatio).find((p) => p.id === presetId);
     if (!found) return;
     if (options?.clearDraft) {
       clearProjectDraft();
@@ -326,6 +337,7 @@ export function useProjectWorkspace({
     setRestoredFromDraft(false);
     commitProject((prevProj) => {
       const cloned = cloneProject(found);
+      if (found.id.startsWith('story-')) return cloned;
       const currentHand =
         prevProj.scenes[activeSceneIndexRef.current]?.handStyle;
       return {
@@ -342,7 +354,7 @@ export function useProjectWorkspace({
     setSelectedNodeId(null);
     tMsRef.current = 0;
     setTMs(0);
-    setIsPlaying(true);
+    setIsPlaying(false);
     if (options?.clearDraft) {
       showToast(t('toast.presetReset', { title: found.title }));
     }
@@ -580,7 +592,7 @@ export function useProjectWorkspace({
         seg.endMs - 20,
         seg.startMs + Math.max(80, localRevealMs)
       );
-      if (tMsRef.current < absRevealMs - 30 || tMsRef.current > seg.endMs) {
+      if (Math.abs(tMsRef.current - absRevealMs) > 30) {
         setIsPlaying(false);
         tMsRef.current = absRevealMs;
         setTMs(absRevealMs);
@@ -594,11 +606,8 @@ export function useProjectWorkspace({
   }, []);
 
   const handleChangeAspectRatio = (aspectRatio: AspectRatio) => {
-    commitProject((prev) => ({
-      ...prev,
-      aspectRatio,
-      scenes: prev.scenes.map((s) => ({ ...s, aspectRatio })),
-    }));
+    setIsPlaying(false);
+    commitProject(prev => changeProjectRatio(prev, aspectRatio));
   };
 
   const handleSaveProjectJson = () => {
@@ -660,7 +669,7 @@ export function useProjectWorkspace({
       setSelectedNodeId(null);
       tMsRef.current = 0;
       setTMs(0);
-      setIsPlaying(true);
+      setIsPlaying(false);
       showToast(
         warnings.length > 0
           ? t('toast.scriptAppliedWarning', { warning: warnings[0] })
@@ -689,7 +698,7 @@ export function useProjectWorkspace({
   };
 
   const handleUpdateSubtitles = (cues: SubtitleCue[]) => {
-    commitProject((prev) => ({ ...prev, subtitles: cues }));
+    commitProject((prev) => ({ ...prev, subtitleMode: 'custom', subtitles: cues }));
   };
 
   const handleToggleShowSubtitles = (show: boolean) => {
@@ -711,6 +720,7 @@ export function useProjectWorkspace({
   return {
     project,
     safeSceneIndex,
+    fontsPending: loadedFontKey !== sceneFontKey,
     activeScene,
     compiledProject,
     evalState,

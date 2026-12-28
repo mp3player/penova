@@ -9,7 +9,7 @@ import {
   EvaluatedTextLineSnapshot,
   ThemePalette,
 } from '../../plugins/contracts';
-import { presentationRegistry } from '../../plugins/registry';
+import { presentationRegistry, layoutRegistry } from '../../plugins/registry';
 import { hashString, mulberry32 } from '../../sdk/random';
 import { easeGlyphProgress, StrokePath } from '../../sdk/strokePath';
 import { getActiveSubtitleAt } from '../subtitle/subtitleEngine';
@@ -310,6 +310,7 @@ export function evaluateSceneFrameSnapshot(
   return {
     kind: 'scene',
     sceneId: scene.id,
+    portraitCaptionY: layoutRegistry.get(scene.layoutMode)?.portraitCaptionY,
     title: scene.title,
     theme: scene.theme,
     handStyle: scene.handStyle,
@@ -678,7 +679,7 @@ function renderHandAndInstrumentSvg(
   const deg = (((Math.PI * 0.22 + microSway) * 180) / Math.PI).toFixed(2);
   const instrument = renderInstrumentSvg(snap.theme, snap.pen.colorHex);
 
-  if (snap.handStyle === 'tip-only') {
+  if (snap.handStyle === 'tip-only' || snap.handStyle === 'tip-fade') {
     parts.push(
       `<g transform="translate(${px},${py}) scale(${scale}) rotate(${deg})" opacity="${snap.pen.alpha.toFixed(
         3
@@ -974,7 +975,8 @@ function renderSubtitleSvg(
   width: number,
   height: number,
   text?: string,
-  palette?: ThemePalette
+  palette?: ThemePalette,
+  portraitCaptionY = 0.89
 ): string {
   const trimmed = text?.trim();
   if (!trimmed) return '';
@@ -1003,7 +1005,7 @@ function renderSubtitleSvg(
   }
   const boxW = Math.min(width - 24, Math.max(160, Math.ceil(widest + padX * 2)));
   const x = (width - boxW) / 2;
-  const y = Math.min(height - boxH - 14, height * 0.89 - boxH / 2);
+  const y = Math.min(height - boxH - 14, height * (height > width ? portraitCaptionY : 0.89) - boxH / 2);
 
   const fillBg = escapeXml(palette?.subtitleBg ?? 'rgba(11, 15, 22, 0.80)');
   const strokeBorder = escapeXml(
@@ -1137,7 +1139,8 @@ export function renderSnapshotToSvg(snapshot: EvaluatedFrameSnapshot): string {
       width,
       height,
       snapshot.subtitleText,
-      snapshot.palette
+      snapshot.palette,
+      snapshot.portraitCaptionY
     );
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${body}${sub}</svg>`;
   }
@@ -1150,7 +1153,8 @@ export function renderSnapshotToSvg(snapshot: EvaluatedFrameSnapshot): string {
       width,
       height,
       snapshot.subtitleText,
-      chosen.palette
+      chosen.palette,
+      chosen.portraitCaptionY
     );
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${renderSceneLayerSvg(
       chosen,
@@ -1164,7 +1168,8 @@ export function renderSnapshotToSvg(snapshot: EvaluatedFrameSnapshot): string {
     width,
     height,
     snapshot.subtitleText,
-    subPalette
+    subPalette,
+    (p < 0.5 ? snapshot.fromScene : snapshot.toScene).portraitCaptionY
   );
 
   const toLayer = renderSceneLayerSvg(snapshot.toScene, `${uid}-bg-to`);

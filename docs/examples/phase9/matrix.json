@@ -1,0 +1,82 @@
+[
+  {
+    "lang": "en",
+    "W": 1024,
+    "H": 768,
+    "scale": 1,
+    "width": 1024,
+    "height": 768,
+    "overflow": 0,
+    "svg": 15678
+  },
+  {
+    "lang": "en",
+    "W": 1024,
+    "H": 768,
+    "scale": 1.25,
+    "width": 819,
+    "height": 614,
+    "overflow": 0,
+    "svg": 15678
+  },
+  {
+    "lang": "en",
+    "W": 1366,
+    "H": 768,
+    "scale": 1,
+    "width": 1366,
+    "height": 768,
+    "overflow": 0,
+    "svg": 15678
+  },
+  {
+    "lang": "en",
+    "W": 1366,
+    "H": 768,
+    "scale": 1.25,
+    "width": 1092,
+    "height": 614,
+    "overflow": 0,
+    "svg": 15678
+  },
+  {
+    "lang": "zh-CN",
+    "W": 1024,
+    "H": 768,
+    "scale": 1,
+    "width": 1024,
+    "height": 768,
+    "overflow": 0,
+    "svg": 15678
+  },
+  {
+    "lang": "zh-CN",
+    "W": 1024,
+    "H": 768,
+    "scale": 1.25,
+    "width": 819,
+    "height": 614,
+    "overflow": 0,
+    "svg": 15678
+  },
+  {
+    "lang": "zh-CN",
+    "W": 1366,
+    "H": 768,
+    "scale": 1,
+    "width": 1366,
+    "height": 768,
+    "overflow": 0,
+    "svg": 15678
+  },
+  {
+    "lang": "zh-CN",
+    "W": 1366,
+    "H": 768,
+    "scale": 1.25,
+    "width": 1092,
+    "height": 614,
+    "overflow": 0,
+    "svg": 15678
+  }
+]

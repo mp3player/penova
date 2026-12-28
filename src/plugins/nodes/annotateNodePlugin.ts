@@ -72,6 +72,8 @@ export const annotateNodePlugin: SceneNodePlugin = {
   snippet:
     '[node:annotate] Mark {style: circle, target: TargetNode, label: "Key!", color: pink}',
   propFields: annotateProps.fields,
+  primaryTextKey: 'label',
+  advancedKeys: ['pad'],
   measure(node, ctx) {
     const label = (annotateProps.readField(node.props, 'label') ?? '').trim();
     const pad = annotateProps.readField(node.props, 'pad') ?? 12;

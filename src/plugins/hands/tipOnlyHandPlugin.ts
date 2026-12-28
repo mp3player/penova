@@ -29,3 +29,9 @@ export const tipOnlyHandPlugin: HandPlugin = {
     ctx.restore();
   },
 };
+
+export const fadingTipHandPlugin: HandPlugin = {
+  ...tipOnlyHandPlugin,
+  id: 'tip-fade',
+  name: 'Pen Only · Fade on Pauses',
+};

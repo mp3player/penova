@@ -96,3 +96,17 @@ export function resolveSceneFontFamily(
   const opt = getSceneFontPresetOption(scene.font);
   return opt.fontFamily ?? fallbackThemeFont;
 }
+
+export function fontFallbackWarnings(
+  scenes: readonly Pick<LessonScene, 'font'>[],
+  available: ReadonlySet<string>
+): string[] {
+  return scenes.flatMap((scene, i) => {
+    const preset = getSceneFontPresetOption(scene.font);
+    const missing = preset.loadFamilies.filter(f => !available.has(f));
+    if (!missing.length) return [];
+    const fallback = preset.fontFamily?.split(',').map(s => s.trim())
+      .filter(s => !s.includes('Penova ')).join(', ');
+    return [`Scene ${i + 1}: missing ${missing.join(', ')}. System fallback chain: ${fallback}`];
+  });
+}

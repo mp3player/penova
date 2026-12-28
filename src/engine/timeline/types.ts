@@ -98,7 +98,9 @@ export interface CompiledTimeline {
   layout: ComputedLayout;
   fullBounds: Rect;
   spotlight?: boolean;
+  spotlightFloor?: number;
   pacing?: ScenePacingConfig;
+  fadePenOnPause?: boolean;
 }
 
 export interface PenState {

@@ -11,30 +11,45 @@ import {
   buildStrokePath,
   sketchSegment,
 } from '../../sdk/strokePath';
-import { SceneNodePlugin } from '../contracts';
+import { PropIssue, SceneNodePlugin } from '../contracts';
 import { clipRayToRect } from '../shapes/clipHelpers';
 
 const WAVE_TYPES = ['sine', 'square', 'fourier', 'audio', 'ecg'] as const;
 type WavePresetType = (typeof WAVE_TYPES)[number];
 
+// Existing scripts infer the source. An explicit choice can keep other sources for later.
+function waveSource(v: Record<string, unknown>) {
+  if (v.source === 'preset' || v.source === 'formula' || v.source === 'data') return v.source;
+  if (String(v.fn ?? '').trim()) return 'formula';
+  return String(v.values ?? '').trim() ? 'data' : 'preset';
+}
+
 const waveProps = defineProps({
   title: prop.string({ default: 'Waveform', description: 'Waveform plot title' }),
+  source: prop.enum(['auto', 'preset', 'formula', 'data'], {
+    default: 'auto',
+    description: 'Choose a source or infer it from fn, values, then type. Other inputs are kept.',
+  }),
   type: prop.enum(WAVE_TYPES, {
+    when: v => waveSource(v) === 'preset',
     default: 'sine',
     aliases: ['preset', 'mode'],
     description: 'Preset wave generator (sine, square, fourier, audio, ecg)',
   }),
   fn: prop.string({
+    when: v => waveSource(v) === 'formula',
     default: '',
     aliases: ['expr', 'formula'],
     description: 'Math formula f(x, t), e.g. "sum(k, 1, 5, sin((2*k-1)*(x - 2*t)) / (2*k-1))"',
   }),
   values: prop.string({
+    when: v => waveSource(v) === 'data',
     default: '',
     aliases: ['data', 'series'],
     description: 'Comma-separated data points for scrolling real-data waveform',
   }),
   domain: prop.string({
+    when: v => waveSource(v) === 'formula',
     default: '0..6.283',
     description: 'Domain range "min..max" for x when fn is specified',
   }),
@@ -43,6 +58,7 @@ const waveProps = defineProps({
     description: 'Optional fixed vertical range "min..max"',
   }),
   freq: prop.number({
+    when: v => waveSource(v) === 'preset',
     default: 2,
     min: 0.25,
     max: 12,
@@ -50,6 +66,7 @@ const waveProps = defineProps({
     description: 'Preset wave spatial cycles across plot width',
   }),
   amp: prop.number({
+    when: v => waveSource(v) === 'preset',
     default: 0.8,
     min: 0.1,
     max: 1.0,
@@ -57,6 +74,7 @@ const waveProps = defineProps({
     description: 'Preset amplitude ratio relative to half plot height',
   }),
   harmonics: prop.number({
+    when: v => waveSource(v) === 'preset' && v.type === 'fourier',
     default: 4,
     min: 1,
     max: 12,
@@ -69,6 +87,11 @@ const waveProps = defineProps({
     max: 6,
     step: 0.1,
     description: 'Post-draw animation speed multiplier (0 = static)',
+  }),
+  minPlayMs: prop.number({
+    default: 0, min: 0, max: 60000, step: 100,
+    when: v => Number(v.speed) > 0,
+    description: 'Minimum viewing time after drawing in ms. Zero adds no wait. Does not stop the wave.',
   }),
   samples: prop.number({
     default: 56,
@@ -108,8 +131,10 @@ function parseWaveConfig(node: CustomSceneNode) {
   const title = resolved.title.trim() || node.name || 'Waveform';
   const presetType = (resolved.type ?? 'sine') as WavePresetType;
   const fnSource = (waveProps.readField(node.props, 'fn') ?? '').trim();
-  const compiledFn = fnSource ? compileMathExpr(fnSource) : null;
-  const dataValues = parseValuesList(waveProps.readField(node.props, 'values'));
+  const compiledFn = (resolved.source === 'auto' || resolved.source === 'formula') && fnSource
+    ? compileMathExpr(fnSource) : null;
+  const dataValues = resolved.source === 'auto' || resolved.source === 'data'
+    ? parseValuesList(resolved.values) : [];
   const domainRange = parseRangePair(resolved.domain) ?? [0, Math.PI * 2];
   const explicitYRange = parseRangePair(waveProps.readField(node.props, 'yrange'));
 
@@ -124,6 +149,7 @@ function parseWaveConfig(node: CustomSceneNode) {
     amp: resolved.amp,
     harmonics: Math.max(1, Math.round(resolved.harmonics)),
     speed: resolved.speed,
+    minPlayMs: resolved.minPlayMs,
     samples: Math.max(16, Math.round(resolved.samples)),
   };
 }
@@ -213,10 +239,43 @@ export const waveNodePlugin: SceneNodePlugin = {
   name: 'Dynamic Wave',
   defaultName: 'Waveform',
   defaultColor: 'cyan',
-  defaultProps: waveProps.defaults,
+  defaultProps: { title: waveProps.defaults.title },
   snippet:
     '[node:wave] Fourier {color: cyan, title: "Fourier Series", fn: "sum(k, 1, 5, sin((2*k-1)*(x - 2*t)) / (2*k-1))"}',
   propFields: waveProps.fields,
+  primaryTextKey: 'title',
+  advancedKeys: ['samples', 'width', 'height', 'yrange'],
+  usage: 'In auto mode, valid fn(x,t) overrides values (2+ numbers), which overrides type. ' +
+    'freq and amp affect presets only. harmonics requires type=fourier. speed=0 freezes motion. Set minPlayMs for a viewing window without stopping the wave.',
+  validateProps(node) {
+    const cfg = parseWaveConfig(node);
+    const issues: PropIssue[] = [];
+    const explicit = (key: keyof ReturnType<typeof waveProps.resolve>) =>
+      waveProps.readField(node.props, key) !== undefined;
+    const sourceMode = waveProps.resolve(node.props).source;
+    if ((sourceMode === 'formula' || (sourceMode === 'auto' && explicit('fn'))) && !cfg.compiledFn) {
+      issues.push({ key: 'fn', severity: 'error', message: 'Invalid formula. Use e.g. sin(x-t). The curve would fall back to data or a preset.' });
+    }
+    if (sourceMode !== 'auto') {
+      if (sourceMode === 'data' && cfg.dataValues.length < 2) {
+        issues.push({ key: 'values', severity: 'error', message: 'Supply at least two numeric samples.' });
+      }
+      return issues;
+    }
+    if (cfg.compiledFn || cfg.dataValues.length >= 2) {
+      const source = cfg.compiledFn ? 'fn' : 'values';
+      for (const key of ['type', 'amp', 'freq', 'harmonics', 'values'] as const) {
+        if (key === 'values' && !cfg.compiledFn) continue;
+        if (explicit(key)) issues.push({ key, severity: 'warning', message: `Ignored while ${source} is active. Remove the unused field.` });
+      }
+    } else {
+      if (explicit('values')) issues.push({ key: 'values', severity: 'error', message: 'Supply at least two numeric samples or omit values to use a preset.' });
+      if (explicit('harmonics') && cfg.presetType !== 'fourier') {
+        issues.push({ key: 'harmonics', severity: 'warning', message: 'Ignored unless type=fourier.' });
+      }
+    }
+    return issues;
+  },
   measure(node, ctx) {
     const explicitW = waveProps.readField(node.props, 'width');
     const explicitH = waveProps.readField(node.props, 'height');
@@ -473,6 +532,7 @@ export const waveNodePlugin: SceneNodePlugin = {
       });
     };
 
+    if (cfg.speed > 0 && cfg.minPlayMs > 0) helpers.requestMinPlayMs?.(cfg.minPlayMs);
     helpers.pushStroke(
       buildWaveStroke(0),
       28,

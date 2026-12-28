@@ -12,6 +12,8 @@ import {
 } from '../../model/scene';
 import { SceneTextCodec } from '../contracts';
 import {
+  appendGraphNode,
+  collectNodeReferences,
   parseScriptToScene,
   serializeConnectorLines,
   serializeNodeLines,
@@ -229,6 +231,7 @@ function makeUniqueId(prefix: string, idx: number, usedIds: Set<string>): string
 
 export const documentScriptCodec: SceneTextCodec = {
   id: 'document-md',
+  appendNode: appendGraphNode,
   label: 'Document',
   hintTitle: 'Document Markdown (Letter / Plain Text)',
   hintLines: [
@@ -710,7 +713,8 @@ export const documentScriptCodec: SceneTextCodec = {
   serialize(scene) {
     const out: string[] = [`# ${scene.title}`, ''];
     const labelCounts = new Map<string, number>();
-    const referencedIds = new Set<string>();
+    const pinnedIds = collectNodeReferences(scene.nodes);
+    const referencedIds = new Set(pinnedIds);
     const idToLabel = new Map<string, string>();
     const idToColor = new Map<string, ChalkColor>();
     const connectors: ConnectorSceneNode[] = [];
@@ -745,6 +749,7 @@ export const documentScriptCodec: SceneTextCodec = {
       }
 
       if (
+        pinnedIds.has(node.id) ||
         node.type === 'shape' ||
         node.type === 'group' ||
         isCustomSceneNode(node)
@@ -758,7 +763,8 @@ export const documentScriptCodec: SceneTextCodec = {
           idToColor,
           connectors,
           labelCounts,
-          referencedIds
+          referencedIds,
+          pinnedIds
         );
         if (extraLines.length > 0) {
           out.push(...extraLines, '');
@@ -829,7 +835,8 @@ export const documentScriptCodec: SceneTextCodec = {
           idToColor,
           connectors,
           labelCounts,
-          referencedIds
+          referencedIds,
+          pinnedIds
         );
         if (extraLines.length > 0) {
           out.push(...extraLines, '');

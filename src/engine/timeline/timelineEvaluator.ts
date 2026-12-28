@@ -82,7 +82,7 @@ function computeSpotlightItemOpacities(
     return undefined;
   }
 
-  const dimFloor = 0.26;
+  const dimFloor = timeline.spotlightFloor ?? 0.26;
   const fadeMs = 260;
   const outroFadeMs = 420;
   const focusSets = timeline.steps.map(
@@ -296,6 +296,9 @@ export function evaluateTimelineAt(
   const nextItem = allItems[Math.min(allItems.length - 1, prevIdx + 1)];
   const gapSpan = Math.max(1, nextItem.startMs - prevItem.endMs);
   const rawU = (tMs - prevItem.endMs) / gapSpan;
+  // Count actual pen-up time, including the next lead-in and any automatic hold.
+  const fade = timeline.fadePenOnPause && gapSpan >= 1100;
+  const restAlpha = fade ? 0 : pacing.restAlpha;
 
   const settleEnd =
     pacing.settleHoldMs > 0
@@ -328,7 +331,7 @@ export function evaluateTimelineAt(
     prevItem.endPoint.y + Math.round(pacing.retreatOffsetPx * 0.85);
 
   if (tMs < moveStart) {
-    if (pacing.settleHoldMs <= 0) {
+    if (!fade && pacing.settleHoldMs <= 0) {
       return finish({
         visible: true,
         worldX: retreatX,
@@ -338,7 +341,7 @@ export function evaluateTimelineAt(
         color: nextItem.color,
         velocity: 0,
         seed: 0,
-        alpha: pacing.restAlpha,
+        alpha: restAlpha,
       });
     }
     const retreatWindow = Math.max(
@@ -347,7 +350,7 @@ export function evaluateTimelineAt(
     );
     const ru = easeInOut(Math.min(1, (tMs - settleEnd) / retreatWindow));
     return finish({
-      visible: true,
+      visible: !fade || ru < 1,
       worldX: prevItem.endPoint.x + (retreatX - prevItem.endPoint.x) * ru,
       worldY: prevItem.endPoint.y + (retreatY - prevItem.endPoint.y) * ru,
       penDown: false,
@@ -355,7 +358,7 @@ export function evaluateTimelineAt(
       color: nextItem.color,
       velocity: 0,
       seed: 0,
-      alpha: 0.98 + (pacing.restAlpha - 0.98) * ru,
+      alpha: 0.98 + (restAlpha - 0.98) * ru,
     });
   }
 
@@ -371,7 +374,7 @@ export function evaluateTimelineAt(
   const startY = hadRetreat ? retreatY : prevItem.endPoint.y;
 
   return finish({
-    visible: true,
+    visible: !fade || u > 0,
     worldX: startX + (nextItem.startPoint.x - startX) * u,
     worldY: startY + (nextItem.startPoint.y - startY) * u,
     penDown: false,
@@ -379,6 +382,6 @@ export function evaluateTimelineAt(
     color: nextItem.color,
     velocity: 0.2,
     seed: 0,
-    alpha: hadRetreat ? pacing.restAlpha + (1 - pacing.restAlpha) * u : 1,
+    alpha: hadRetreat ? restAlpha + (1 - restAlpha) * u : 1,
   });
 }
